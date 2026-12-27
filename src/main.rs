@@ -1,3 +1,12 @@
+mod cli;
+mod demo;
+mod encode;
+mod isolate;
+mod media;
+mod project;
+mod qc;
+mod render;
+mod ui;
 use std::process::ExitCode;
 use wf::{
     Ask, Check, Codex, Cx, Factory, JobTarget, MustRunTests, Outcome, ReviewAsk, Reviewed, Run,
@@ -6,7 +15,7 @@ use wf::{
 
 fn main() -> ExitCode {
     let model = std::env::var("CUTLET_MODEL").unwrap_or_else(|_| "gpt-6.3-astra".into());
-    Factory::new("cutlet")
+    cli::register(Factory::new("cutlet"))
         .built_from("Cargo.toml", env!("CARGO_BIN_NAME"))
         .env("CUTLET_MODEL", &model)
         .worker(Codex::new(&model))
@@ -18,21 +27,17 @@ fn main() -> ExitCode {
             description: "A scene ID from edit.json, with its adjacent cuts".into(),
             args: scene_target,
         })
-        .requires("uv")
         .requires("ffmpeg")
         .requires("ffprobe")
         .operator_check(render())
         .operator_check(plan())
+        .operator_check(evidence_check())
         .program("qc", qc)
         .program("unit", edit)
         .main(wf::revision!())
 }
 fn scene_target(_: &std::path::Path, id: &str) -> Result<Vec<String>, String> {
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    {
+    if !project::valid_id(id) {
         return Err("Expected a scene ID".into());
     }
     Ok(vec![id.to_owned()])
@@ -48,14 +53,23 @@ fn plan() -> RunCheck {
     media_check("plan", "plan")
 }
 fn render() -> RunCheck {
-    media_check("render", "build")
+    media_check("render", "render")
 }
 
+fn evidence_check() -> RunCheck {
+    media_check("evidence", "check")
+}
 fn media_check(name: &str, action: &str) -> RunCheck {
-    let encode = action != "plan";
+    let encode = matches!(action, "render" | "focus");
     RunCheck {
         name: name.into(),
-        command: ["uv", "run", "cut.py", action].map(String::from).to_vec(),
+        command: vec![
+            std::env::current_exe()
+                .expect("Cutlet executable")
+                .to_string_lossy()
+                .into_owned(),
+            action.into(),
+        ],
         time_limit: SignedDuration::from_mins(if encode { 45 } else { 3 }),
         memory_max: None,
         memory_needed: encode.then_some(512 * 1024 * 1024),
@@ -75,6 +89,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
         Check::may_change([String::from("edit.json")])?,
         Check::Run(plan()),
         Check::Run(render()),
+        Check::Run(evidence_check()),
     ];
     let workspace = cx.workspace()?;
     let brief = format!("{}\n{}", unit.title, unit.body);
@@ -85,7 +100,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
                 "Edit only edit.json. Follow SKILL.md. Address the brief and run render before submitting.\n\n{}{feedback}",
                 brief
             ),
-            may_run: vec![plan(), render()],
+            may_run: vec![plan(), render(), evidence_check()],
             time_limit: SignedDuration::from_mins(15),
             memory_max: None,
             memory_needed: None,
@@ -116,7 +131,8 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
             Verdict::Pass(checked) => {
                 let review = ReviewAsk {
                     prompt: format!(
-                        "Follow REVIEW.md. Run uv run cut.py evidence and inspect the candidate master and join clips. Brief: {}",
+                        "Follow REVIEW.md. Run {:?} evidence and inspect the candidate master and join clips. Brief: {}",
+                        std::env::current_exe().expect("Cutlet executable"),
                         brief
                     ),
                     read_first: vec![],
@@ -158,7 +174,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
 // A queueable, model-free pass over the branch tip.
 fn qc(cx: &mut Cx<'_>, _unit: &Unit) -> Result<Outcome, Stop> {
     let workspace = cx.workspace_at_tip()?;
-    let measurements = cx.measure(&workspace, &[plan(), render()])?;
+    let measurements = cx.measure(&workspace, &[plan(), render(), evidence_check()])?;
     let mut report = String::new();
     for step in measurements {
         match step.judged {

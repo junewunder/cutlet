@@ -1,0 +1,98 @@
+<!doctype html><meta charset="utf-8" /><meta
+  name="viewport"
+  content="width=device-width,initial-scale=1"
+/>
+<title>Cutlet · Screening</title>
+<style>
+  body {
+    background: #111416;
+    color: #edf0ef;
+    margin: 3vw auto;
+    width: 92%;
+    font: 16px system-ui;
+    max-width: 1200px;
+  }
+  b {
+    color: #bcf58b;
+  }
+  h1 {
+    font-size: 23px;
+  }
+  main {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 22px;
+  }
+  video {
+    width: 100%;
+    max-height: 70vh;
+    background: black;
+  }
+  button,
+  select,
+  input {
+    border: 1px solid #34434a;
+    border-radius: 6px;
+    padding: 10px;
+    background: #21282b;
+    color: inherit;
+    margin: 4px;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  input {
+    width: 60%;
+    cursor: text;
+  }
+  aside button {
+    width: 97%;
+    display: block;
+  }
+  aside {
+    max-height: 75vh;
+    overflow: auto;
+  }
+  small {
+    color: #bbcad0;
+  }
+  #qc {
+    color: #efc793;
+    white-space: pre-wrap;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+  button:hover {
+    border-color: #bcf58b;
+  }
+  @media (max-width: 800px) {
+    main {
+      display: block;
+    }
+  }
+</style>
+<h1>
+  <b>◩</b> Cutlet / Screening
+  <select id="version"></select>
+</h1>
+<main>
+  <section>
+    <video controls playsinline></video>
+    <p id="qc"></p>
+    <form>
+      <input placeholder="Note at this frame" required /><button>
+        Add note
+      </button>
+    </form>
+    <pre></pre>
+    <button id="save">Export notes</button>
+  </section>
+  <aside></aside>
+</main>
+<script type="application/json" id="data">
+  /*DATA*/
+</script>
+<script>
+  /*SCRIPT*/
+</script>

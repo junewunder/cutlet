@@ -1,0 +1,266 @@
+use crate::{encode, media::*, project::*, qc};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn key(v: Value) -> String {
+    hash(v.to_string())
+}
+fn input_hashes(p: &Project) -> Result<Value> {
+    let mut files = std::collections::BTreeSet::from([&p.source]);
+    if let Some(b) = &p.bed {
+        files.insert(&b.path);
+    }
+    for scene in p.scenes.values().filter(|s| s.keep) {
+        files.extend(scene.art.iter());
+        files.extend(scene.layers.iter().map(|l| &l.path));
+        files.extend(scene.slide.iter().map(|a| &a.path));
+        files.extend(scene.broll.iter().chain(&scene.sfx).map(|a| &a.path));
+    }
+    let mut hashes = serde_json::Map::new();
+    for file in files {
+        hashes.insert(
+            file.to_string_lossy().into_owned(),
+            json!(fingerprint(file)?),
+        );
+    }
+    Ok(Value::Object(hashes))
+}
+
+pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
+    p.validate()?;
+    let output = match focus {
+        Some(id) => {
+            ensure!(valid_id(id), "invalid ID");
+            PathBuf::from("out/focus").join(id)
+        }
+        None => PathBuf::from("out"),
+    };
+    fs::create_dir_all(&output)?;
+    let dir = cache()?;
+    let face = String::from_utf8(run(Command::new("fc-match").args([
+        "-f",
+        "%{file}",
+        p.font.as_deref().unwrap_or("Noto Sans:bold"),
+    ]))?)?;
+    let bytes = fs::read(face)?;
+    let font_hash = hash(&bytes);
+    let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+        .map_err(anyhow::Error::msg)?;
+    let inputs = input_hashes(p)?;
+    let base = key(json!([
+        inputs[p.source.to_string_lossy().as_ref()],
+        p.size,
+        font_hash,
+        hash(include_str!("encode.rs")),
+        hash(include_str!("project.rs")),
+        hash(include_str!("render.rs")),
+        hash(run(ff().arg("-version"))?)
+    ]));
+    let bed = p.bed.as_ref().filter(|_| focus.is_none());
+    let mix = if let Some(b) = bed {
+        json!([b, inputs[b.path.to_string_lossy().as_ref()]])
+    } else {
+        Value::Null
+    };
+    let mut report =
+        json!({"edit":fingerprint("edit.json")?,"inputs":inputs,"scenes":{},"versions":{}});
+    let mut failed = false;
+    for (name, order) in &p.versions {
+        let active = order
+            .iter()
+            .filter(|k| p.scenes[*k].keep)
+            .collect::<Vec<_>>();
+        let ids = if let Some(id) = focus {
+            let Some(i) = active.iter().position(|k| k.as_str() == id) else {
+                continue;
+            };
+            &active[i.saturating_sub(1)..(i + 2).min(active.len())]
+        } else {
+            &active[..]
+        };
+        let mut clips = Vec::new();
+        let mut timeline = vec![];
+        let mut joins = vec![];
+        let mut total = 0usize;
+        for (i, &id) in ids.iter().enumerate() {
+            let s = &p.scenes[id];
+            if report["scenes"][id].is_null() {
+                let mut assets = s
+                    .layers
+                    .iter()
+                    .map(|l| &inputs[l.path.to_string_lossy().as_ref()])
+                    .collect::<Vec<_>>();
+                for a in [
+                    s.art.as_ref(),
+                    s.slide.as_ref().map(|a| &a.path),
+                    s.broll.as_ref().map(|a| &a.path),
+                    s.sfx.as_ref().map(|a| &a.path),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    assets.push(&inputs[a.to_string_lossy().as_ref()])
+                }
+                let captions = p.cues(s);
+                let k = key(json!([
+                    s.layers, base, assets, s.start, s.end, s.gain, s.zoom, s.title, s.broll,
+                    s.sfx, s.slide, captions
+                ]));
+                let clip = dir.join(format!("{k}.mov"));
+                let made = cached(&clip, |dest| encode::scene(p, s, &font, dest))?;
+                if made && clip.with_extension("frames").exists() {
+                    fs::remove_file(clip.with_extension("frames"))?
+                }
+                println!("{} {id}", if made { "render" } else { "reuse" });
+                report["scenes"][id] =
+                    json!({"key":k,"clip":clip,"intent":s.intent,"captions":captions});
+            }
+            clips.push(PathBuf::from(
+                report["scenes"][id]["clip"]
+                    .as_str()
+                    .context("scene path")?,
+            ));
+            let at = total as f64 / 30.;
+            if i > 0 {
+                joins.push(json!({"pair":format!("{} → {id}",ids[i-1]),"frame":total,"at":at}))
+            }
+            timeline.push(json!({"id":id,"at":at,"duration":s.frames()as f64/30.,"frame":total,"frames":s.frames()}));
+            total += s.frames();
+        }
+        let k = key(json!([clips, mix]));
+        let master = dir.join(format!("{k}.mp4"));
+        cached(&master, |dest| encode::assemble(&clips, bed, dest))?;
+        let local = output.join(format!("{name}.mp4"));
+        ensure!(
+            local.canonicalize().ok() != Some(p.source.canonicalize()?),
+            "output would overwrite source"
+        );
+        fs::copy(&master, &local)?;
+        for (i, j) in joins.iter_mut().enumerate() {
+            let cut = j["at"].as_f64().unwrap();
+            let offset = timeline[i]["duration"].as_f64().unwrap().min(1.25);
+            let len = offset + timeline[i + 1]["duration"].as_f64().unwrap().min(1.25);
+            let pair = key(json!([clips[i], clips[i + 1], mix, bed.map(|_| cut)]));
+            let window = dir.join(format!("join-{pair}.mp4"));
+            cached(&window, |dest| {
+                run(ff()
+                    .args(["-ss", &(cut - offset).to_string(), "-i"])
+                    .arg(&local)
+                    .args([
+                        "-t",
+                        &len.to_string(),
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-c:a",
+                        "aac",
+                    ])
+                    .arg(dest))?;
+                Ok(())
+            })?;
+            j["offset"] = json!(offset);
+            j["clip"] = json!(window);
+            j["sha256"] = json!(fingerprint(&window)?);
+        }
+        let mut v = qc::inspect(&local, p.size, total, &clips, &timeline, &mut joins)?;
+        v["file"] = json!(local.canonicalize()?);
+        v["master"] = json!(master);
+        v["sha256"] = json!(fingerprint(&local)?);
+        for kind in ["errors", "warnings"] {
+            for msg in v[kind].as_array().unwrap() {
+                println!("{name}: {msg}");
+                failed |= kind == "errors";
+            }
+        }
+        report["versions"][name] = v;
+    }
+    ensure!(
+        !report["versions"].as_object().unwrap().is_empty(),
+        "no active scene with that ID"
+    );
+    ensure!(
+        report["edit"] == fingerprint("edit.json")?,
+        "edit changed during render"
+    );
+    save(output.join("report.json"), &report)?;
+    write(
+        output.join("review.html"),
+        html(
+            include_str!("../web/review.html"),
+            include_str!("../web/dist/review.js"),
+            &report,
+        ),
+    )?;
+    println!("{}", output.canonicalize()?.join("review.html").display());
+    ensure!(!failed, "QC failed");
+    if focus.is_none() {
+        save(
+            dir.join(format!("{}.review.json", fingerprint("edit.json")?)),
+            &report,
+        )?
+    }
+    Ok(report)
+}
+
+pub fn evidence() -> Result<Value> {
+    let sha = fingerprint("edit.json")?;
+    let report: Value = serde_json::from_slice(
+        &fs::read(cache()?.join(format!("{sha}.review.json"))).context("render this edit first")?,
+    )?;
+    ensure!(report["edit"] == sha, "edit changed");
+    ensure!(
+        report["inputs"] == input_hashes(&Project::load()?)?,
+        "source assets changed since render"
+    );
+    for v in report["versions"]
+        .as_object()
+        .context("invalid report")?
+        .values()
+    {
+        ensure!(
+            v["sha256"] == fingerprint(v["master"].as_str().context("missing master")?)?,
+            "master changed"
+        );
+        let local = Path::new(v["file"].as_str().context("missing filename")?);
+        if local.is_file() && local.parent() == Path::new("out").canonicalize().ok().as_deref() {
+            ensure!(v["sha256"] == fingerprint(local)?, "local master changed");
+        }
+        for j in v["joins"].as_array().context("missing joins")? {
+            ensure!(
+                j["sha256"] == fingerprint(j["clip"].as_str().context("missing join clip")?)?,
+                "join changed"
+            );
+        }
+    }
+    Ok(report)
+}
+pub fn release(p: &Project, approval: Option<&str>) -> Result<()> {
+    let report = build(p, None)?;
+    let versions = report["versions"].as_object().unwrap();
+    let digest = key(json!([
+        report["edit"],
+        versions.values().map(|v| &v["sha256"]).collect::<Vec<_>>()
+    ]));
+    let token = &digest[..16];
+    ensure!(
+        approval == Some(token),
+        "Review the masters first. To approve these exact bytes run cutlet release {token}"
+    );
+    let folder = Path::new("out/approved").join(token);
+    fs::create_dir_all(&folder)?;
+    for (name, v) in versions {
+        let dest = folder.join(format!("{name}.mp4"));
+        fs::copy(v["master"].as_str().unwrap(), &dest)?;
+        ensure!(v["sha256"] == fingerprint(dest)?, "master changed")
+    }
+    save(folder.join("report.json"), &report)?;
+    fs::copy("edit.json", folder.join("edit.json"))?;
+    println!("{}", folder.canonicalize()?.display());
+    Ok(())
+}
