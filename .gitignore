@@ -1,0 +1,8 @@
+target/
+.wf/
+.cutlet/
+__pycache__/
+media/
+out/
+.venv/
+.ruff_cache/

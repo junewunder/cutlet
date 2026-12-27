@@ -1,0 +1,200 @@
+{
+  "source": "media/demo.mp4",
+  "size": [
+    640,
+    360
+  ],
+  "words": [
+    {
+      "text": "How",
+      "start": 0.0,
+      "end": 0.48
+    },
+    {
+      "text": "much",
+      "start": 0.48,
+      "end": 0.72
+    },
+    {
+      "text": "can",
+      "start": 0.72,
+      "end": 1.02
+    },
+    {
+      "text": "you",
+      "start": 1.02,
+      "end": 1.14
+    },
+    {
+      "text": "change",
+      "start": 1.14,
+      "end": 1.5
+    },
+    {
+      "text": "with",
+      "start": 1.5,
+      "end": 1.78
+    },
+    {
+      "text": "a",
+      "start": 1.78,
+      "end": 1.9
+    },
+    {
+      "text": "single",
+      "start": 1.9,
+      "end": 2.18
+    },
+    {
+      "text": "cut?",
+      "start": 2.18,
+      "end": 2.58
+    },
+    {
+      "text": "Try",
+      "start": 4.06,
+      "end": 4.56
+    },
+    {
+      "text": "a",
+      "start": 4.56,
+      "end": 4.76
+    },
+    {
+      "text": "different",
+      "start": 4.76,
+      "end": 4.96
+    },
+    {
+      "text": "opening.",
+      "start": 4.96,
+      "end": 5.6
+    },
+    {
+      "text": "Keep",
+      "start": 8.14,
+      "end": 8.56
+    },
+    {
+      "text": "the",
+      "start": 8.56,
+      "end": 8.84
+    },
+    {
+      "text": "rest",
+      "start": 8.84,
+      "end": 9.06
+    },
+    {
+      "text": "of",
+      "start": 9.06,
+      "end": 9.24
+    },
+    {
+      "text": "your",
+      "start": 9.24,
+      "end": 9.4
+    },
+    {
+      "text": "story.",
+      "start": 9.4,
+      "end": 9.84
+    },
+    {
+      "text": "Listen",
+      "start": 12.28,
+      "end": 12.6
+    },
+    {
+      "text": "closely",
+      "start": 12.6,
+      "end": 13.18
+    },
+    {
+      "text": "at",
+      "start": 13.18,
+      "end": 13.4
+    },
+    {
+      "text": "the",
+      "start": 13.4,
+      "end": 13.56
+    },
+    {
+      "text": "join.",
+      "start": 13.56,
+      "end": 13.8
+    }
+  ],
+  "notes": [],
+  "scenes": {
+    "a": {
+      "start": 0,
+      "end": 2.85,
+      "keep": true,
+      "reason": "speech",
+      "text": "How much can you change with a single cut?",
+      "intent": "How much can you change with a single cut?",
+      "title": "ONE CUT",
+      "gain": -2,
+      "zoom": 1
+    },
+    "b": {
+      "start": 4,
+      "end": 5.95,
+      "keep": true,
+      "reason": "speech",
+      "text": "Try a different opening.",
+      "intent": "Try a different opening.",
+      "title": "A NEW OPENING",
+      "gain": -2,
+      "zoom": 1.15
+    },
+    "body": {
+      "start": 8,
+      "end": 10.16,
+      "keep": true,
+      "reason": "speech",
+      "text": "Keep the rest of your story.",
+      "intent": "Keep the rest of your story.",
+      "title": "SAME STORY",
+      "gain": -2,
+      "zoom": 1
+    },
+    "end": {
+      "start": 12,
+      "end": 14.12,
+      "keep": true,
+      "reason": "speech",
+      "text": "Listen closely at the join.",
+      "intent": "Listen closely at the join.",
+      "title": "LISTEN FOR THE CUT",
+      "gain": -2,
+      "zoom": 1
+    },
+    "pause": {
+      "start": 2.85,
+      "end": 4,
+      "keep": false,
+      "reason": "pause",
+      "text": "",
+      "intent": "breath",
+      "title": "",
+      "gain": 0,
+      "zoom": 1
+    }
+  },
+  "versions": {
+    "question": [
+      "a",
+      "pause",
+      "body",
+      "end"
+    ],
+    "direct": [
+      "b",
+      "body",
+      "end"
+    ]
+  }
+}

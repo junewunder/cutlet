@@ -1,0 +1,10 @@
+[package]
+name = "cutlet"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+wf = { git = "https://github.com/junewunder/wfactory", rev = "66ddaba8dc41c54377121066a049b0dca4f4d0de" }
+
+[profile.dev]
+debug = 0
