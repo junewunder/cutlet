@@ -10,7 +10,9 @@ import unicodedata
 
 RULES = {
     "email": r"[\w.+-]+\s*@\s*[\w.-]+\s*\.\s*[a-z]{2,}",
-    "home": r"(?:[/\\]\s*(?:home|users)\s*[/\\]|~[/\\])\s*[^/\\\s]+",
+    "home": (r"[/\\]\s*(?:home|users)\s*[/\\]\s*"
+             r"(?!(?:user|you|username|your[-_]?(?:user)?name)(?=[/\\\s]|$))"
+             r"[\w][\w.-]*"),
     "password": r"\b(?:pass(?:word|wd|phrase)|pwd)\b\s*[:= ]+\s*\S+",
     "token": r"\b(?:api[ _-]?key|(?:access[ _-]?|auth[ _-]?)?token|secret|bearer|authorization)\b\s*[:= ]+\s*\S+|(?:sk[-_]|gh[pousr]_|github_pat_|AKIA|xox[baprs]-|eyJ)[\w.-]{8,}|(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{28,}",
     "account": r"\b(?:user(?:name)?|account|signed in as|logged in as|login)\s*[:= ]+\s*\S+|(?:^|\s)@[\w.-]{2,}|\b[\w.-]+@[\w.-]+[:$]",

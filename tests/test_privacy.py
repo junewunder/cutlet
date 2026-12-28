@@ -16,3 +16,10 @@ class Privacy(unittest.TestCase):
         ]:
             self.assertIn(category, classify(sample))
         self.assertEqual(classify("Open the first project"), [])
+
+    def test_home_requires_a_named_account(self):
+        for sample in ("/home/demo42", "/Users/editor-a/file", r"C:\Users\editor.b"):
+            self.assertIn("home", classify(sample))
+        for sample in ("~/.local/bin/wf", "~/Documents", "/home/user", "/Users/you/",
+                       r"C:\Users\USERNAME\file", "/home/<name>", "/home/"):
+            self.assertNotIn("home", classify(sample))

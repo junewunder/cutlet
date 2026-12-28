@@ -172,7 +172,7 @@ On a scene add `"redact":[{"at":0.4,"until":1.8,"box":[0.1,0.2,0.3,0.08]}]`. Opa
 
 After render run `cutlet privacy`. The local uv worker downloads RapidOCR dependencies on first use. Video and recognized text stay local. It scans the decoded masters every half second and on the last frame. Check `.cutlet/privacy.json` for categories, frame numbers and normalized **output** boxes. Map these back through framing before covering. OCR can miss brief, tiny, moving or split text, unfamiliar account names and avatars. False positives are possible. Never copy a secret into a reason, note or log.
 
-Cover findings, render and scan again. Only with explicit user consent record an exception using `cutlet privacy --allow main/0 --user-approved --reason "Public support address requested by owner"`. This records an attestation, without authenticating the operator. A new scan replaces exceptions. Release requires complete checks of the exact master bytes and a reason for each exception.
+Verify the content at the reported frame. Cover only private content confirmed by inspection or scanning, tightly in space and time. Follow scrolling text with several short boxes. Leave nearby text visible. Render and scan again. Only with explicit user consent record an exception using `cutlet privacy --allow main/0 --user-approved --reason "Public support address requested by owner"`. This records an attestation, without authenticating the operator. A new scan replaces exceptions. Release requires complete checks of the exact master bytes and a reason for each exception.
 
 ### Checks and approval
 
