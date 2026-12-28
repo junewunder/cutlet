@@ -152,12 +152,13 @@ pub fn append(v: &mut Value, id: &str, offset: usize, slices: &[Slice]) {
             .collect::<Vec<_>>()
             .join(", ");
         v["info"].as_array_mut().unwrap().push(json!(format!(
-            "{id} layer {} {}, {when}: longest slice {} px total, {} px continuous, {} frames",
+            "{id} layer {} {}, {when}: longest slice {} px total, {} px continuous, {} frame{}",
             e.layer,
             e.edge,
             e.solid,
             e.longest,
-            e.frames.len()
+            e.frames.len(),
+            if e.frames.len() == 1 { "" } else { "s" }
         )));
         v["slices"].as_array_mut().unwrap().push(json!({"id":id,"layer":e.layer,"edge":e.edge,"longest_px":e.solid,"longest_run_px":e.longest,"frames":e.frames.len(),"frame_ranges":ranges}));
     }

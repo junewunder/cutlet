@@ -1126,3 +1126,41 @@ fn slices_use_visible_output_pixels_and_master_times() {
     );
     assert!(!edges.iter().any(|e| e["edge"] == "left"));
 }
+
+#[test]
+fn outline_tracks_alpha_in_output_pixels() {
+    let s = Studio::new();
+    let mut p = alpha_layer(&s);
+    p["scenes"]["a"]["layers"][0]["y"] = json!(0.5);
+    s.save(&p);
+    let old = s.build();
+    let rgb = || {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", "0.4", "-i"])
+            .arg(s.path("out/main.mp4"))
+            .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        o.stdout
+    };
+    let before = rgb();
+    p["scenes"]["a"]["layers"][0]["outline"] = json!({"width":8,"color":"#00ff00"});
+    s.save(&p);
+    let new = s.build();
+    assert_ne!(old["scenes"]["a"]["key"], new["scenes"]["a"]["key"]);
+    assert_eq!(
+        old["versions"]["main"]["slices"],
+        new["versions"]["main"]["slices"]
+    );
+    let after = rgb();
+    let pixel = |data: &[u8], x: usize, y: usize, c: usize| data[(y * 640 + x) * 3 + c];
+    assert!(pixel(&before, 300, 180, 2) > 200);
+    assert!(pixel(&after, 300, 180, 1) > 200);
+    assert!(pixel(&after, 292, 180, 2) > 200);
+    assert!(pixel(&after, 320, 180, 0) > 200);
+    assert!(pixel(&after, 320, 144, 1) > 200);
+    p["scenes"]["a"]["layers"][0]["outline"]["color"] = json!("green");
+    s.save(&p);
+    assert!(s.fail(&["plan"]).contains("#RRGGBB"));
+}

@@ -135,7 +135,29 @@ pub fn scene(
         ])
         .arg(&layer.path);
         let layer_color = &colors.layer[&layer.path];
-        let chain = layer_geometry(layer, w, layer_color);
+        let mut chain = layer_geometry(layer, w, layer_color);
+        if let Some(outline) = &layer.outline {
+            // Dilate the resized alpha and put a solid colour behind the
+            // original. Even padding preserves the 4:2:0 overlay origin.
+            let [r, g, b] = outline.rgb()?;
+            let pad = outline.width.next_multiple_of(2);
+            let dilate = (0..outline.width)
+                .map(|i| {
+                    if i % 2 == 0 {
+                        ",dilation"
+                    } else {
+                        ",dilation=coordinates=90"
+                    }
+                })
+                .collect::<String>();
+            chain.push_str(&format!(
+                ",format=rgba,pad=iw+{pad}*2:ih+{pad}*2:{pad}:{pad}:color=black@0,split=3[fg{index}][paint{index}][mask{index}];\
+                [mask{index}]alphaextract{dilate}[wide{index}];\
+                [paint{index}]lutrgb=r={r}:g={g}:b={b}[ink{index}];\
+                [ink{index}][wide{index}]alphamerge[border{index}];\
+                [border{index}][fg{index}]overlay=format=rgb:alpha=straight"
+            ));
+        }
         filters.push(format!("[{index}:v]{chain},setpts=PTS-STARTPTS+{}/TB[layer{index}];[v{}][layer{index}]overlay=x='W*{}-w/2':y='H*{}-h/2':eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[v{index}]",layer.at,index-1,layer.x,layer.y,layer.at,layer.at+layer.duration));
     }
     if let Some(slide) = &s.slide {

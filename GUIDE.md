@@ -139,6 +139,8 @@ Add these optional fields to a scene at least three seconds long.
 
 Layers are composited in order over the base picture without replacing the voice. The optional crop array holds normalized left, top, width and height before horizontal flip and scaling. Layer x and y locate the center as fractions of the canvas. Width is relative to the canvas. Start is local to the overlay file, at is local to the scene, and duration is in seconds. The slide travels from offscreen to offscreen, left or right. Its y ranges from 0 at the top to 1 at the bottom. Titles and captions appear above all layers.
 
+A layer accepts `"outline":{"color":"#00ff00","width":8}`. Width is 1–64 output pixels. Omit the field for no outline.
+
 For alpha layers, `info` and `slices` give visible edge contact after crop, flip and scale. The report counts alpha ≥ 128, with the longest continuous run and maximum total in output pixels, affected frames and half-open master frame ranges. Edges on or outside the canvas are excluded. Measurements precede occlusion by other layers.
 
 ### Run a lane

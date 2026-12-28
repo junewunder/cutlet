@@ -42,7 +42,29 @@ pub struct Slide {
     pub direction: Direction,
 }
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Outline {
+    pub color: String,
+    pub width: u32,
+}
+impl Outline {
+    pub fn rgb(&self) -> Result<[u8; 3]> {
+        let hex = self
+            .color
+            .strip_prefix('#')
+            .context("outline color must be #RRGGBB")?;
+        ensure!(
+            hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+            "outline color must be #RRGGBB"
+        );
+        let [_, r, g, b] = u32::from_str_radix(hex, 16)?.to_be_bytes();
+        Ok([r, g, b])
+    }
+}
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Layer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Outline>,
     pub path: PathBuf,
     pub at: f64,
     #[serde(default)]
@@ -294,6 +316,13 @@ impl Project {
                 )
             }
             for l in &s.layers {
+                if let Some(outline) = &l.outline {
+                    ensure!(
+                        (1..=64).contains(&outline.width),
+                        "{id}: outline width must be 1–64 pixels"
+                    );
+                    outline.rgb()?;
+                }
                 ensure!(
                     l.at >= 0.
                         && l.start >= 0.
