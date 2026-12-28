@@ -122,7 +122,13 @@ pub fn index(path: &Path) -> Result<()> {
         let at = n as f64 / 5.;
         if n > 0 {
             let (mut x, mut y, mut right, mut bottom, mut changed) = (320, 180, 0, 0, 0);
-            for (i, (a, b)) in frame.chunks_exact(3).zip(prev.chunks_exact(3)).enumerate() {
+            for (i, (a, b)) in frame
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(prev.as_chunks::<3>().0)
+                .enumerate()
+            {
                 if a.iter().zip(b).any(|(u, v)| u.abs_diff(*v) > 32) {
                     changed += 1;
                     x = x.min(i % 320);

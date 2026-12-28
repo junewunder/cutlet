@@ -1,5 +1,6 @@
 mod cli;
 mod demo;
+mod dialogue;
 mod editing;
 mod encode;
 mod isolate;

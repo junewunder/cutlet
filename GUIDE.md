@@ -91,9 +91,11 @@ The new version pickup contains the original opening and ending around the new r
 
 ### Editor-only dialogue audit
 
-The editor reviews retries in playback order across takes and joins. Full renders and `cutlet repeats` write the internal audit to `.cutlet/repeats.json`. The screening page, viewer notes and release report omit these flags. Timed transcripts can miss retries or invent them, so check the actual dialogue.
+The editor reviews standalone fillers and retries in playback order across takes and joins. Full renders and `cutlet repeats` write the internal audit to `.cutlet/repeats.json`. The screening page, viewer notes and release report omit these flags. Timed transcripts can miss retries or invent them, so check the actual dialogue.
 
-The editor listens to the A/B clips in `.cutlet/retries/` when a matching master exists. Each clip plays the original, then a possible splice that keeps the last attempt. The editor trims clean restarts, verifies the result and records per-occurrence exceptions in `edit.json` under `repeat_decisions`. Use `cutlet repeats ID --decision intentional --reason "The second very carries the emphasis"` for emphasis, unavoidable for a splice that hurts delivery or transcript for a transcription error. Pending reopens a decision and trim marks a retry for the editor to fix. The optional `cutlet repeats --strict` check fails on outstanding decisions or missing transcripts. These decisions stay with the editing team.
+The editor listens to the A/B clips in `.cutlet/retries/` when a matching master exists. Each clip plays the original, then a possible splice that keeps the last attempt. The editor trims clean restarts, verifies the result and records per-occurrence exceptions in `edit.json` under `repeat_decisions`. Use `cutlet repeats ID --decision intentional --reason "The second very carries the emphasis"` for emphasis, unavoidable for a splice that hurts delivery or transcript for a transcription error. Pending reopens a decision and trim marks a retry for the editor to fix. The optional `cutlet repeats --strict` check fails on outstanding repeat decisions or missing transcripts. Standalone fillers stay advisory. Preserve natural delivery. These decisions stay with the editing team.
+
+For English, try `cutlet transcribe --model medium.en --verbatim --output media/detailed.json` before cutting. Compare with source playback. Prompting may invent words. After rendering run `cutlet check-words` (prompted medium.en by default, or `--model small --plain` for multilingual speech). It transcribes the decoded mix locally and compares against kept timed words used for captions, falling back to scene text for untimed recordings. The internal `.cutlet/words.json` gives master times and counts for omissions, substitutions, extras and timing differences over 0.8 s. It tolerates punctuation, some spelling and spacing differences. Check the hash, listen around each passage and inspect captions visually. Reusing a model can repeat its mistakes. Neither pass proves a syllable survived.
 
 ### Direct a scene
 
@@ -158,7 +160,6 @@ cutlet lane --name editor --once
 
 The editor follows SKILL.md. The gate restricts changes to edit.json, checks the plan, renders and measures, verifies the evidence, then requests an independent review using REVIEW.md. Fixes return to the editor for up to three total rounds. Missing evidence hands work back. Use `cutlet status` and `tracker show ID` on the same binary. After landing, run `git pull --ff-only edits main` on the clean project branch and rebuild to see the latest cut. The worker defaults to gpt-6.3-astra and accepts CUTLET_MODEL. Paid sessions require authenticated Codex and access to picture and audio inspection. Video tools may upload media. The local CLI and qc program require neither a model session nor a transcription service.
 
-
 ### Screen privacy
 
 On a scene add `"redact":[{"at":0.4,"until":1.8,"box":[0.1,0.2,0.3,0.08]}]`. Opaque covers use scene playback seconds (end exclusive) and normalized coordinates of the original camera or B-roll picture. They precede zoom and overlays. Allow margins, adjust times after trimming and use successive boxes for moving content. Remove private text added by captions or overlays at its source.
@@ -182,7 +183,7 @@ The example tests use real encodes in a temporary repo. The source and output fo
 
 ## Development
 
-All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. Local Python workers handle Whisper, OCR, screen sync and temporal video matting.
+All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. Set CUTLET_TEST_WHISPER=small to include a real master transcription. Run `python -m unittest discover -s tests` for worker tests. Local Python workers handle Whisper, OCR, screen sync and temporal video matting.
 
 Run `cutlet check` after a render to verify the input, master and join hashes without rewriting the files. The model reviewer can use `cutlet evidence` from another worktree sharing the same Git directory. Both commands require a successful render for the current edit. The `review` command prepares the browser screening and reuses cached renders. It starts no paid session.
 

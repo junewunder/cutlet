@@ -913,3 +913,60 @@ fn privacy_checks_master_masks_and_fails_closed() {
     s.build();
     assert!(s.run(&["privacy"]).contains("0 masked findings"));
 }
+
+#[test]
+fn standalone_fillers_are_private_and_advisory() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["a"]});
+    p["words"] = json!([{"text":"Um,","start":0.3,"end":0.6},{"text":"yes","start":0.8,"end":1.1},{"text":"uh","start":1.4,"end":1.7}]);
+    s.save(&p);
+    let report = s.build();
+    let hits = s.json(".cutlet/repeats.json");
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+    let key = hits[0]["key"].as_str().unwrap();
+    assert_eq!(hits[0]["kind"], "filler");
+    assert_ne!(hits[0]["key"], hits[1]["key"]);
+    assert!(hits[0]["preview"].is_string());
+    assert!(!report.to_string().contains(key));
+    assert!(
+        !fs::read_to_string(s.path("out/review.html"))
+            .unwrap()
+            .contains(key)
+    );
+    s.run(&["repeats", "--strict"]);
+    s.run(&[
+        "repeats",
+        key,
+        "--decision",
+        "intentional",
+        "--reason",
+        "Natural pause",
+    ]);
+    assert_eq!(s.json("edit.json")["notes"], json!([]));
+    assert_eq!(s.json(".cutlet/repeats.json")[1]["decision"], "pending");
+}
+
+#[test]
+fn check_finished_words_with_local_model() {
+    // Keep the normal test run independent of large model downloads.
+    let Ok(model) = std::env::var("CUTLET_TEST_WHISPER") else {
+        return;
+    };
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["a"]});
+    p["words"] = json!([{"text":"Unrelated","start":0.1,"end":0.5},{"text":"captions","start":0.6,"end":1.0}]);
+    s.save(&p);
+    let report = s.build();
+    s.run(&["check-words", "--model", &model]);
+    let audit = s.json(".cutlet/words.json");
+    let v = &audit["versions"]["main"];
+    assert_eq!(v["sha256"], report["versions"]["main"]["sha256"]);
+    assert!(v["heard"].as_u64().unwrap() > 0);
+    assert!(!v["differences"].as_array().unwrap().is_empty());
+    assert!(report["versions"]["main"].get("differences").is_none());
+    fs::write(s.path("out/main.mp4"), "corrupt").unwrap();
+    s.fail(&["check-words"]);
+    assert!(!s.path(".cutlet/words.json").exists());
+}

@@ -53,8 +53,15 @@ pub fn register(mut factory: Factory) -> Factory {
         flag("replace-demo")
     );
     add!(
+        "check-words",
+        "Compare finished speech with intended words privately",
+        Arg::new("model").long("model").default_value("medium.en"),
+        flag("plain")
+    );
+    add!(
         "transcribe",
         "Generate word timings using optional local Whisper",
+        flag("verbatim"),
         Arg::new("model").long("model").default_value("small"),
         Arg::new("source").long("source"),
         Arg::new("output")
@@ -112,7 +119,7 @@ pub fn register(mut factory: Factory) -> Factory {
     );
     add!(
         "repeats",
-        "Audit edited dialogue for repeated words and phrases",
+        "Audit edited dialogue for retries and fillers",
         Arg::new("id"),
         Arg::new("decision").long("decision"),
         Arg::new("reason").long("reason"),
@@ -244,6 +251,9 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
             value(m, "width").unwrap().parse()?,
             Path::new(value(m, "output").unwrap()),
         )?,
+        "check-words" => {
+            return crate::dialogue::check(&p, value(m, "model").unwrap(), !m.get_flag("plain"));
+        }
         "transcribe" => {
             fs::create_dir_all("media")?;
             let output = value(m, "output").unwrap();
@@ -275,6 +285,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 .arg("run")
                 .arg(worker.path())
                 .arg(voice)
+                .args(m.get_flag("verbatim").then_some("--verbatim"))
                 .args(["--output", output])
                 .args(["--model", value(m, "model").unwrap()])
                 .status()?;

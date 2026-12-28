@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 
 #[derive(Serialize)]
 pub struct Finding {
+    pub kind: &'static str,
     pub preview: Option<String>,
     pub splice: Option<[f64; 2]>,
     pub key: String,
@@ -55,6 +56,12 @@ fn normalized(text: &str) -> String {
     key
 }
 
+fn filler(word: &str) -> bool {
+    matches!(
+        word,
+        "uh" | "um" | "er" | "ah" | "uhm" | "umm" | "uhh" | "erm"
+    )
+}
 fn retry(words: &[Token], i: usize) -> Option<(usize, usize)> {
     let mut best = None;
     for j in i + 1..words.len().min(i + 19) {
@@ -68,9 +75,7 @@ fn retry(words: &[Token], i: usize) -> Option<(usize, usize)> {
             .take_while(|&k| words[i + k].norm == words[j + k].norm)
             .count();
         let gap = &words[i + n..j];
-        let fillers = gap
-            .iter()
-            .all(|w| matches!(w.norm.as_str(), "uh" | "um" | "er" | "ah" | "uhm"));
+        let fillers = gap.iter().all(|w| filler(&w.norm));
         if words[j].at - words[i + n - 1].end > 4.
             || !(gap.is_empty()
                 || (fillers && gap.len() <= 2)
@@ -120,14 +125,17 @@ pub fn scan(p: &Project, version: &str, ids: &[String]) -> Vec<Finding> {
     let mut findings = vec![];
     let mut i = 0;
     while i < words.len() {
-        let Some((j, n)) = retry(&words, i) else {
+        let pair = retry(&words, i);
+        let standalone = pair.is_none() && filler(&words[i].norm);
+        let Some((j, n)) = pair.or_else(|| standalone.then_some((i, 1))) else {
             i += 1;
             continue;
         };
         let a = &words[i];
         let mut stop = j + n;
         // One review for "I, I, I" and longer repeated runs.
-        while stop + n <= words.len()
+        while !standalone
+            && stop + n <= words.len()
             && words[stop].at - words[stop - 1].end <= 4.
             && (0..n).all(|k| words[stop + k].norm == words[i + k].norm)
         {
@@ -167,6 +175,7 @@ pub fn scan(p: &Project, version: &str, ids: &[String]) -> Vec<Finding> {
                 .join(" ")
         };
         findings.push(Finding {
+            kind: if standalone { "filler" } else { "repeat" },
             preview: None,
             splice: None,
             key,
@@ -174,10 +183,10 @@ pub fn scan(p: &Project, version: &str, ids: &[String]) -> Vec<Finding> {
             id: a.id.into(),
             at: a.at,
             until: words[stop - 1].end,
-            retry_at: b.at,
+            retry_at: if standalone { a.end } else { b.at },
             retry_scene: b.id.into(),
             source_start: a.word.start,
-            retry_source_start: b.word.start,
+            retry_source_start: if standalone { a.word.end } else { b.word.start },
             adjacent: i + n == j,
             phrase: text(&words[i..i + n]),
             context: text(&words[i.saturating_sub(5)..(stop + 6).min(words.len())]),
@@ -255,7 +264,10 @@ pub fn review(
             f.key, f.version, f.at, f.id, f.retry_scene, f.decision, f.context, f.reason
         );
     }
-    println!("{pending} pending of {} possible repeats", items.len());
+    println!(
+        "{pending} pending of {} possible repeats or fillers",
+        items.len()
+    );
     // Audition only a verified render of this edit.
     let path = Path::new("out/report.json");
     if path.exists() {
@@ -280,7 +292,10 @@ pub fn review(
     }
     save(".cutlet/repeats.json", &items)?;
     ensure!(!strict || !missing, "missing transcript");
-    ensure!(!strict || pending == 0, "unreviewed repeats");
+    ensure!(
+        !strict || !items.iter().any(|f| f.kind == "repeat" && f.unresolved()),
+        "unreviewed repeats"
+    );
     Ok(())
 }
 
