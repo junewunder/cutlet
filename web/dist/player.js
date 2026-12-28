@@ -1,12 +1,24 @@
 "use strict";
 (() => {
-    const [p, duration, peaks] = JSON.parse(document.getElementById("data").textContent);
+    const [p, sources] = JSON.parse(document.getElementById("data").textContent);
     const $ = (id) => document.getElementById(id);
     const v = $("v"), wave = $("wave"), ctx = wave.getContext("2d"), version = $("version");
     const noteInput = $("note");
     const ids = () => p.versions[version.value], scene = (k) => p.scenes[k], kept = () => ids().filter((k) => scene(k).keep);
     for (const name in p.versions)
         version.add(new Option(name, name));
+    let active = "original";
+    let { duration, peaks } = sources[active];
+    const take = (s) => s.take ?? "original";
+    function switchTake(s) {
+        if (active === take(s))
+            return;
+        active = take(s);
+        ({ duration, peaks } = sources[active]);
+        v.src = sources[active].file;
+        span = duration;
+        left = 0;
+    }
     let selected = kept()[0], span = duration, left = 0, drag, queue = [], stop = Infinity, historyStack = [];
     const current = () => scene(selected), fmt = (t) => t.toFixed(2) + "s";
     function snapshot() {
@@ -28,6 +40,7 @@
     }
     function focusScene(id, t = scene(id).start) {
         selected = id;
+        switchTake(current());
         seek(t);
         center(t);
         refresh();
@@ -60,7 +73,7 @@
                 item.className = "active";
             let label = document.createElement("small");
             label.textContent =
-                id + " · " + fmt(s.start) + " – " + fmt(s.end) + " · " + s.reason;
+                take(s) + " · " + id + " · " + fmt(s.start) + " – " + fmt(s.end) + " · " + s.reason;
             item.prepend(label);
             button(row, s.keep ? "Cut" : "Restore", () => {
                 snapshot();
@@ -105,12 +118,28 @@
             form.append(label);
         }
         $("words").replaceChildren();
-        for (let w of p.words)
+        for (let w of (current().take ? p.takes[current().take].words : p.words))
             if (w.start >= current().start && w.start < current().end)
                 button($("words"), w.text, () => seek(w.start));
+        const requests = $("requests");
+        requests.replaceChildren();
+        for (const n of Object.values(p.directions ?? {})) {
+            const id = ids().find(k => take(scene(k)) === n.take &&
+                scene(k).start <= n.start && scene(k).end > n.start);
+            const row = document.createElement("p");
+            const label = n.status + " · " + n.take + " · " + fmt(n.start) + " · " + n.text;
+            if (id)
+                button(row, label, () => focusScene(id, n.start));
+            else
+                row.textContent = label;
+            if (n.resolution)
+                row.append(" " + n.resolution);
+            requests.append(row);
+        }
+        $("directions").hidden = !requests.childElementCount;
         $("notes").replaceChildren();
         for (let n of p.notes)
-            if (n.version === version.value)
+            if (!n.repeat_id && n.version === version.value)
                 button($("notes"), n.id + " · " + fmt(n.at) + "   " + n.text, () => focusScene(n.id, n.sceneTime === undefined ? n.at : scene(n.id).start + n.sceneTime));
     }
     function play(list, join = false) {
@@ -118,7 +147,7 @@
             seek(v.currentTime);
             return;
         }
-        queue = list.map((id) => ({ ...scene(id) }));
+        queue = list.map(sceneId => ({ ...scene(sceneId), sceneId }));
         if (join) {
             if (queue.length !== 2)
                 return;
@@ -133,10 +162,15 @@
             v.pause();
             return;
         }
+        selected = item.sceneId;
+        switchTake(item);
+        refresh();
         stop = item.end;
         v.currentTime = item.start;
         v.play();
     }
+    v.onended = () => { if (queue.length)
+        next(); };
     $("play").onclick = () => play(kept());
     $("raw").onclick = () => {
         queue = [];
@@ -169,7 +203,7 @@
     $("noteform").onsubmit = (e) => {
         e.preventDefault();
         snapshot();
-        let at = v.currentTime, id = ids().find((k) => scene(k).start <= at && scene(k).end > at) ||
+        let at = v.currentTime, id = ids().find((k) => take(scene(k)) === active && scene(k).start <= at && scene(k).end > at) ||
             selected;
         p.notes.push({ version: version.value, id, at, text: noteInput.value });
         noteInput.value = "";
@@ -197,7 +231,7 @@
             seek(s[drag]);
         }
         else {
-            let id = ids().find((k) => scene(k).start <= t && scene(k).end > t);
+            let id = ids().find((k) => take(scene(k)) === active && scene(k).start <= t && scene(k).end > t);
             if (id)
                 selected = id;
             seek(t);
@@ -237,6 +271,8 @@
         ctx.fillRect(0, 0, W, H);
         for (let id of ids()) {
             let s = scene(id);
+            if (take(s) !== active)
+                continue;
             ctx.fillStyle = s.keep ? "#1b4547" : "#523439";
             ctx.fillRect(x(s.start), 0, x(s.end) - x(s.start) - 1, H);
             ctx.fillStyle = "#d3dfe2";
@@ -263,6 +299,6 @@
             $("play").click();
         }
     };
-    refresh();
+    focusScene(selected);
     draw();
 })();

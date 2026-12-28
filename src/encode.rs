@@ -68,9 +68,10 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
     let [w, h] = p.size;
     let frames = s.frames();
     let duration = frames as f64 / 30.;
+    let (source, track, _) = p.recording(s);
     let len = (s.end - s.start).to_string();
     cmd.args(["-ss", &s.start.to_string(), "-t", &len, "-i"])
-        .arg(&p.source);
+        .arg(source);
     let mut index = 0;
     if let Some(b) = &s.broll {
         cmd.args(["-ss", &b.start.to_string(), "-t", &len, "-i"])
@@ -143,7 +144,7 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
             if caption { 0.79 } else { 0.15 }
         ));
     }
-    filters.push(format!("[0:a:0]aresample=48000,volume={}dB,apad,atrim=end_sample={},afade=in:d=0.008,afade=out:st={}:d=0.008[voice]",s.gain,frames*1600,duration-0.008));
+    filters.push(format!("[{}]aresample=48000,volume={}dB,apad,atrim=end_sample={},afade=in:d=0.008,afade=out:st={}:d=0.008[voice]",audio_map(track)?,s.gain,frames*1600,duration-0.008));
     let audio = if let Some(e) = &s.sfx {
         cmd.arg("-i").arg(&e.path);
         filters.push(format!("[{}:a]volume={}dB,adelay={}:all=1[cue];[voice][cue]amix=duration=first:normalize=0[mix]",index+1,e.gain,(1000.*e.at).round()));

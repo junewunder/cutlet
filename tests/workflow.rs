@@ -358,3 +358,349 @@ fn slide_and_dual_layers_are_visible_only_on_cue() {
         assert!(pixel(frame, 320, 180)[0] < 220)
     }
 }
+
+#[test]
+fn multitrack_uses_selected_audio_even_when_default_differs() {
+    let s = Studio::new();
+    fs::remove_file(s.path("edit.json")).unwrap();
+    assert!(
+        Command::new("ffmpeg")
+            .current_dir(s.0.path())
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=510:sample_rate=48000",
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-map",
+                "2:a",
+                "-t",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                "-disposition:a:0",
+                "default",
+                "-disposition:a:1",
+                "0",
+                "media/test.mkv"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    s.fail(&["init", "media/test.mkv", "--audio-track", "0"]);
+    s.run(&["init", "media/test.mkv", "--audio-track", "2"]);
+    s.run(&["rough", "--apply"]);
+    let mut p = s.json("edit.json");
+    assert_eq!(p["audio_track"], 2);
+    assert!(
+        p["scenes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|v| v["keep"] == true)
+    );
+    p["size"] = json!([320, 240]);
+    s.save(&p);
+    s.run(&["player"]);
+    s.build();
+    let peak = |file: &str| {
+        let output = Command::new("ffmpeg")
+            .arg("-i")
+            .arg(s.path(file))
+            .args(["-vn", "-f", "s16le", "-"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        output
+            .stdout
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b).unsigned_abs())
+            .max()
+            .unwrap()
+    };
+    assert!(peak("out/source.mp4") > 1000);
+    assert!(peak("out/main.mp4") > 1000);
+    p["audio_track"] = json!(1);
+    s.save(&p);
+    s.run(&["player"]);
+    assert_eq!(peak("out/source.mp4"), 0);
+    p["audio_track"] = json!(3);
+    s.save(&p);
+    s.fail(&["plan"]);
+}
+
+#[test]
+fn spoken_request_survives_skipped_scene_and_recut() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["words"] = json!([
+        {"text":"Hello","start":0.1,"end":0.4},
+        {"text":"Editor,","start":3.0,"end":3.1},
+        {"text":"agent","start":3.2,"end":3.3},
+        {"text":"replace","start":3.4,"end":3.5},
+        {"text":"background","start":3.6,"end":3.8}
+    ]);
+    s.save(&p);
+    assert!(s.run(&["directions"]).contains("replace background"));
+    let notes = s.json("out/directions.json");
+    let id = notes.as_object().unwrap().keys().next().unwrap();
+    s.run(&[
+        "directions",
+        id,
+        "--status",
+        "done",
+        "--reason",
+        "composite at intro",
+    ]);
+    s.run(&["rough"]);
+    assert_eq!(
+        s.json("out/rough.json")["directions"][id]["resolution"],
+        "composite at intro"
+    );
+    s.run(&["script", "question"]);
+    assert_eq!(
+        fs::read_to_string(s.path("out/question.txt"))
+            .unwrap()
+            .trim(),
+        "Hello"
+    );
+}
+
+#[test]
+fn reshoot_preserves_original_and_renders_other_camera() {
+    let s = Studio::new();
+    let before = s.json("edit.json");
+    assert!(
+        Command::new("ffmpeg")
+            .current_dir(s.0.path())
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=320x240:r=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=330",
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-map",
+                "2:a",
+                "-t",
+                "2",
+                "media/second.mkv"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        s.path("second.json"),
+        r#"{"words":[{"text":"Replacement.","start":100,"end":850}]}"#,
+    )
+    .unwrap();
+    s.run(&[
+        "take",
+        "pickup",
+        "media/second.mkv",
+        "--from",
+        "question",
+        "--replace",
+        "a..pause",
+        "--audio-track",
+        "2",
+        "--words",
+        "second.json",
+    ]);
+    let p = s.json("edit.json");
+    assert_eq!(p["versions"]["question"], before["versions"]["question"]);
+    assert_eq!(
+        p["versions"]["pickup"],
+        json!(["pickup_s001", "body", "end"])
+    );
+    assert_eq!(p["scenes"]["pickup_s001"]["take"], "pickup");
+    s.run(&["script", "pickup"]);
+    assert!(
+        fs::read_to_string(s.path("out/pickup.txt"))
+            .unwrap()
+            .starts_with("Replacement. Keep")
+    );
+    s.run(&["player"]);
+    assert!(s.path("out/takes/pickup.mp4").exists());
+    let r = s.build();
+    assert!(
+        r["scenes"]["pickup_s001"]["captions"]
+            .to_string()
+            .contains("Replacement")
+    );
+    let pixels = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(s.path("out/pickup.mp4"))
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(pixels.stdout[0] > 200 && pixels.stdout[1] < 35);
+    s.run(&["check"]);
+    s.fail(&["rough", "--apply"]);
+    s.run(&[
+        "take",
+        "longer",
+        "media/second.mkv",
+        "--from",
+        "pickup",
+        "--audio-track",
+        "2",
+    ]);
+    assert_eq!(s.json("edit.json")["versions"]["longer"][3], "longer_s001");
+}
+
+#[test]
+fn rough_separates_addressed_directions_from_story() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["words"] = json!([
+        {"text":"Editor,","start":0.2,"end":0.4},
+        {"text":"agent","start":0.5,"end":0.8},
+        {"text":"zoom","start":0.9,"end":1.1},
+        {"text":"in.","start":1.2,"end":1.4},
+        {"text":"End","start":1.5,"end":1.6},
+        {"text":"direction.","start":1.7,"end":1.9},
+        {"text":"Welcome!","start":8.1,"end":8.4}
+    ]);
+    s.save(&p);
+    s.run(&["rough", "--apply"]);
+    let rough = s.json("edit.json");
+    let scenes = rough["scenes"].as_object().unwrap();
+    assert!(
+        scenes
+            .values()
+            .any(|s| s["reason"] == "spoken direction" && s["keep"] == false)
+    );
+    s.run(&["script", "main"]);
+    assert_eq!(
+        fs::read_to_string(s.path("out/main.txt")).unwrap().trim(),
+        "Welcome!"
+    );
+}
+
+#[test]
+fn repeats_review_kept_words_and_persist_local_exceptions() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"short":["a","pause","body","end"]});
+    p["words"] = json!([
+        {"text":"5","start":0.1,"end":0.2},{"text":".5","start":0.2,"end":0.4},
+        {"text":"WHERE,","start":2.4,"end":2.7},
+        {"text":"omitted","start":3.0,"end":3.2},
+        {"text":"where","start":8.1,"end":8.3},
+        {"text":"now","start":8.35,"end":8.5},
+        {"text":"very","start":8.6,"end":8.8},
+        {"text":"very","start":8.9,"end":9.0},
+        {"text":"very","start":9.1,"end":9.3},
+        {"text":"good","start":9.4,"end":9.6},
+        {"text":"We","start":12.1,"end":12.2},
+        {"text":"can","start":12.3,"end":12.4},
+        {"text":"uh","start":12.5,"end":12.6},
+        {"text":"we","start":12.7,"end":12.8},
+        {"text":"can","start":12.9,"end":13.0}
+    ]);
+    s.save(&p);
+    s.fail(&["repeats", "--strict"]);
+    let hits = s.json(".cutlet/repeats.json");
+    assert_eq!(hits.as_array().unwrap().len(), 3);
+    assert_eq!(hits[0]["retry_scene"], "body");
+    assert_eq!(hits[1]["retry_source_start"], 9.1);
+    assert_eq!(hits[2]["phrase"], "We can");
+    let key = hits[1]["key"].as_str().unwrap();
+    s.fail(&["repeats", key, "--decision", "intentional"]);
+    s.run(&[
+        "repeats",
+        key,
+        "--decision",
+        "intentional",
+        "--reason",
+        "Emphasis",
+    ]);
+    let mut p = s.json("edit.json");
+    p["scenes"]["a"]["start"] = json!(0.5);
+    s.save(&p);
+    assert!(s.run(&["repeats"]).contains("2 pending"));
+    let updated = s.json(".cutlet/repeats.json");
+    assert_eq!(updated[1]["decision"], "intentional");
+    assert_ne!(updated[1]["at"], hits[1]["at"]);
+    s.run(&["repeats", key, "--decision", "pending"]);
+    p["scenes"]["body"]["keep"] = json!(false);
+    s.save(&p);
+    s.fail(&["repeats", key, "--decision", "pending"]);
+    assert!(s.run(&["repeats"]).contains("1 pending of 1"));
+}
+
+#[test]
+fn repeat_decisions_stay_with_the_editor() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["a"]});
+    p["words"] = json!([{"text":"I","start":0.4,"end":0.6},{"text":"i","start":0.7,"end":0.85}]);
+    s.save(&p);
+    let r = s.build();
+    let v = &r["versions"]["main"];
+    assert!(v.get("repeats").is_none());
+    let hits = s.json(".cutlet/repeats.json");
+    let f = &hits[0];
+    let html = fs::read_to_string(s.path("out/review.html")).unwrap();
+    assert!(!html.contains("Possible retries") && !html.contains(f["key"].as_str().unwrap()));
+    let wav = s.path(".cutlet").join(f["preview"].as_str().unwrap());
+    assert!(fs::metadata(wav).unwrap().len() > 16000);
+    let note = json!({"version":"main","id":"a","at":0.4,"sceneTime":0.4,"sha256":v["sha256"],"repeat_id":f["key"],"text":"First vowel overlaps","decision":"unavoidable"});
+    fs::write(s.path("notes.json"), json!([note]).to_string()).unwrap();
+    s.fail(&["notes", "notes.json"]);
+    s.run(&[
+        "repeats",
+        f["key"].as_str().unwrap(),
+        "--decision",
+        "unavoidable",
+        "--reason",
+        "First vowel overlaps",
+    ]);
+    assert_eq!(s.json("edit.json")["notes"], json!([]));
+    assert!(!s.path("out/repeats.html").exists());
+    s.run(&["repeats", "--strict"]);
+    assert_eq!(s.json(".cutlet/repeats.json")[0]["decision"], "unavoidable");
+    p["words"] = json!([]);
+    s.save(&p);
+    s.fail(&["repeats", "--strict"]);
+}

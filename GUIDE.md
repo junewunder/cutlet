@@ -37,7 +37,59 @@ cutlet check
 cutlet review
 ```
 
+For OBS recordings with a reference mix, mic and desktop in that order, use `cutlet init media/take.mkv --audio-track 2` to edit the mic alone. Track numbers count audio streams in file order starting at 1, regardless of default flags or missing OBS tracks. Use `ffprobe -hide_banner media/take.mkv` to check the order. Omit the option for the first track. The project’s `audio_track` controls rough cuts, markers, transcription, preview and rendering. Use the mix if you need desktop sound in the export. Changing tracks does not regenerate existing words or cuts.
+
 Transcription runs faster-whisper locally on CPU and may download model weights once. An AssemblyAI JSON response with top-level words in milliseconds also works. Skip transcribe and rough for silence-only cuts and omit --vertical for landscape. Use --words with init to import an existing transcript. The rough command writes out/rough.json. Adding --apply backs up the current edit to out/before-rough.json and replaces the timeline, including any manual edits. The initial edit marks pauses of at least 650 ms with handles, protects timed speech and skips earlier repeated phrases of four or more words when a later take starts with the same phrase. These are heuristics. Restore intentional repetition in the player. The transcript and local paths live in the edit file. Keep the Git repository private.
+
+### Record camera and desktop together
+
+In the Fedora Flatpak OBS setup, select **Cutlet** for both profile and scene collection. The main canvas shows Camera. Leave Screen or Window enabled underneath it. Its Source Record filter saves the original capture separately while recording. Double-click Screen or Window and use its source picker to switch between a monitor and a specific application. Confirm the selection before a take. Window capture can omit separate dialogs. Desktop audio is system-wide.
+
+Press Start Recording once. Speak and clap near both ends with a few seconds of room on either side. Stop Recording and wait for both MKVs to finish. Camera holds mix, AT2020 mic and desktop on audio tracks 1–3. Screen holds a copy of the mic for sync. Pair files by take, since timestamps can cross a second boundary.
+
+The optional local controller uses OBS WebSocket authentication from the Flatpak config. Run `uv run workers/obs.py status`, `start` or `stop` with OBS open. Only start and stop require the Cutlet collection and profile. OBS buttons work with the WebSocket server disabled.
+
+In a fresh project, substitute the actual filenames.
+
+```sh
+mkdir -p media
+camera="$HOME/Videos/Cutlet/Camera/Camera-TAKE.mkv"
+screen="$HOME/Videos/Cutlet/Screen/Screen-TAKE.mkv"
+uv run workers/sync_screen.py "$camera" "$screen" --output media/screen-TAKE.mp4
+cutlet init "$camera" --audio-track 2
+```
+
+The helper compares mic audio near both ends. Each result gives the delay in seconds and a correlation score. Positive delay means the screen started later. The output fits the full desktop into 1920×1080 and duplicates edge frames to cover small gaps. It refuses ambiguous audio or a change over one frame. Check lip sync separately, especially after changing cameras. The shared audio cannot measure camera sensor delay.
+
+Split at visual changes. For a scene starting at 12.4 seconds, set `"broll": {"path": "media/screen-TAKE.mp4", "start": 12.4}` to show the synchronized screen. Update the B-roll start when trimming the scene. Omit B-roll to return to camera. Review the rendered master to see the switches.
+
+### Spoken directions and reshoots
+
+Say “Editor agent” or “Note to the editor” before a request. “End direction” marks its end. The scanner also recognizes phrases such as “switch to camera.” It searches every timed transcript, including skipped material. It keeps up to 35 seconds of context and tolerates pauses up to five seconds after “Editor agent.” Review the transcript for less explicit cues. A rough cut skips whole speech blocks covered by an explicit address. Mixed dialogue and ambiguous cues stay available for manual editing. Restore false positives in the player.
+
+Run `cutlet directions` to print candidates and save out/directions.json. The waveform player lists them and links to matching scenes in the selected version. Use `cutlet directions ID --status done --reason "Composite in scene s004"` after checking the result. Use dismissed for a false positive or pending to reopen it. Decisions survive re-cutting the same transcript. Status changes leave the actual cuts alone. Rebuild the player before exporting more edits from it.
+
+Export the kept words in playback order and revise a copy for your teleprompter. The export uses timed speech, falling back to scene text for recordings without words. Re-running script regenerates the text file. Use the IDs from storyboard to choose an inclusive range.
+
+```sh
+cutlet script main
+cp -n out/main.txt prompter.txt
+cutlet storyboard
+cutlet transcribe --source media/pickup.mkv --audio-track 2 --output media/pickup.json
+cutlet take pickup media/pickup.mkv --from main --replace s002..s004 --audio-track 2 --words media/pickup.json
+cutlet directions
+cutlet player
+cutlet render
+cutlet check
+```
+
+The new version pickup contains the original opening and ending around the new recording. Use a single scene ID to replace one scene. Omit --replace to append a recording. To replace the whole read, use the first and last IDs. Chain versions with --from pickup. The take name must be new. The default audio track is 1. Without --words, take uses silence detection alone. Each new scene references a named take with its own source, audio track and word timings. Its start and end refer to that recording. Markers and isolate accept --take pickup. Existing versions share unchanged scenes. Duplicate a scene before making a version-specific adjustment. The replacement gets a fresh rough cut, so check screen timing and reapply any needed overlays. Use take instead of rough --apply after combining recordings.
+
+### Editor-only dialogue audit
+
+The editor reviews retries in playback order across takes and joins. Full renders and `cutlet repeats` write the internal audit to `.cutlet/repeats.json`. The screening page, viewer notes and release report omit these flags. Timed transcripts can miss retries or invent them, so check the actual dialogue.
+
+The editor listens to the A/B clips in `.cutlet/retries/` when a matching master exists. Each clip plays the original, then a possible splice that keeps the last attempt. The editor trims clean restarts, verifies the result and records per-occurrence exceptions in `edit.json` under `repeat_decisions`. Use `cutlet repeats ID --decision intentional --reason "The second very carries the emphasis"` for emphasis, unavoidable for a splice that hurts delivery or transcript for a transcription error. Pending reopens a decision and trim marks a retry for the editor to fix. The optional `cutlet repeats --strict` check fails on outstanding decisions or missing transcripts. These decisions stay with the editing team.
 
 ### Direct a scene
 

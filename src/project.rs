@@ -55,6 +55,8 @@ pub struct Layer {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Scene {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<String>,
     pub start: f64,
     pub end: f64,
     pub gain: f64,
@@ -82,9 +84,26 @@ impl Scene {
         ((self.end - self.start) * 30.).round_ties_even() as usize
     }
 }
+fn first_track() -> usize {
+    1
+}
+#[derive(Serialize, Deserialize)]
+pub struct Take {
+    pub source: PathBuf,
+    #[serde(default = "first_track")]
+    pub audio_track: usize,
+    #[serde(default)]
+    pub words: Vec<Word>,
+}
 #[derive(Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub takes: BTreeMap<String, Take>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub directions: BTreeMap<String, crate::editing::DirectionNote>,
     pub source: PathBuf,
+    #[serde(default = "first_track")]
+    pub audio_track: usize,
     pub size: [u32; 2],
     pub words: Vec<Word>,
     pub scenes: BTreeMap<String, Scene>,
@@ -112,6 +131,9 @@ impl Project {
         let dir = root()?;
         let base = dir.parent().context("missing main checkout")?;
         p.source = base.join(&p.source);
+        for take in p.takes.values_mut() {
+            take.source = base.join(&take.source);
+        }
         if let Some(b) = &mut p.bed {
             b.path = base.join(&b.path)
         }
@@ -131,6 +153,14 @@ impl Project {
         }
         Ok(p)
     }
+    pub fn recording(&self, s: &Scene) -> (&Path, usize, &[Word]) {
+        if let Some(id) = &s.take {
+            let t = &self.takes[id];
+            (&t.source, t.audio_track, &t.words)
+        } else {
+            (&self.source, self.audio_track, &self.words)
+        }
+    }
     pub fn validate(&self) -> Result<f64> {
         ensure!(
             self.size
@@ -138,17 +168,37 @@ impl Project {
                 .all(|i| (240..=4096).contains(i) && i % 2 == 0),
             "invalid canvas"
         );
-        let info = probe(&self.source)?;
-        let d = duration(&info)?;
-        for kind in ["video", "audio"] {
+        let check = |source: &Path, track: usize| -> Result<f64> {
+            let info = probe(source)?;
+            let d = duration(&info)?;
+            for kind in ["video", "audio"] {
+                ensure!(
+                    info["streams"]
+                        .as_array()
+                        .context("missing streams")?
+                        .iter()
+                        .any(|s| s["codec_type"] == kind),
+                    "missing {kind}"
+                )
+            }
+            let count = info["streams"]
+                .as_array()
+                .context("missing streams")?
+                .iter()
+                .filter(|s| s["codec_type"] == "audio")
+                .count();
             ensure!(
-                info["streams"]
-                    .as_array()
-                    .context("missing streams")?
-                    .iter()
-                    .any(|s| s["codec_type"] == kind),
-                "missing {kind}"
-            )
+                (1..=count).contains(&track),
+                "audio track {} outside 1..={count}",
+                track
+            );
+            Ok(d)
+        };
+        let d = check(&self.source, self.audio_track)?;
+        let mut lengths = BTreeMap::new();
+        for (name, t) in &self.takes {
+            ensure!(valid_id(name) && name != "original", "invalid take {name}");
+            lengths.insert(name, check(&t.source, t.audio_track)?);
         }
         ensure!(!self.versions.is_empty(), "no versions");
         for (name, ids) in &self.versions {
@@ -165,6 +215,12 @@ impl Project {
             );
         }
         for (id, s) in &self.scenes {
+            let d = match &s.take {
+                Some(name) => *lengths
+                    .get(name)
+                    .with_context(|| format!("{id}: unknown take {name}"))?,
+                None => d,
+            };
             ensure!(
                 valid_id(id) && s.start >= 0. && s.end <= d + 0.001 && s.end - s.start >= 0.19999,
                 "{id} invalid range"
@@ -225,7 +281,7 @@ impl Project {
                 )
             }
             if s.keep {
-                for w in &self.words {
+                for w in self.recording(s).2 {
                     ensure!(
                         ![s.start, s.end]
                             .iter()
@@ -251,7 +307,8 @@ impl Project {
             return out;
         }
         for w in self
-            .words
+            .recording(s)
+            .2
             .iter()
             .filter(|w| w.start >= s.start && w.start < s.end)
         {
@@ -299,9 +356,15 @@ pub fn transcript(file: &Path) -> Result<Vec<Word>> {
     );
     Ok(out)
 }
-pub fn rough(source: &Path, words: Vec<Word>, size: [u32; 2]) -> Result<Project> {
+pub fn rough(
+    source: &Path,
+    words: Vec<Word>,
+    size: [u32; 2],
+    audio_track: usize,
+) -> Result<Project> {
     let d = duration(&probe(source)?)?;
-    let samples = audio(source)?;
+    let directions = crate::editing::detect("original", &words);
+    let samples = audio(source, audio_track)?;
     let mut spans = vec![];
     let mut last = 0.;
     let mut quiet = 0;
@@ -352,9 +415,12 @@ pub fn rough(source: &Path, words: Vec<Word>, size: [u32; 2]) -> Result<Project>
                 end
             };
             let id = format!("s{:03}", order.len() + 1);
-            let text = words
+            let speech = &words[words.partition_point(|w| w.start < start)
+                ..words.partition_point(|w| w.start < stop)];
+            let direction = keep && directions.values().any(|n| n.covers(speech));
+            let keep = keep && !direction;
+            let text = speech
                 .iter()
-                .filter(|w| w.start >= start && w.start < stop)
                 .map(|w| w.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -374,10 +440,17 @@ pub fn rough(source: &Path, words: Vec<Word>, size: [u32; 2]) -> Result<Project>
                 }
                 seen.insert(prefix, (id.clone(), norm));
             }
-            let reason = if keep { "speech" } else { "pause" };
+            let reason = if direction {
+                "spoken direction"
+            } else if keep {
+                "speech"
+            } else {
+                "pause"
+            };
             scenes.insert(
                 id.clone(),
                 Scene {
+                    take: None,
                     start,
                     end: stop,
                     keep,
@@ -404,7 +477,10 @@ pub fn rough(source: &Path, words: Vec<Word>, size: [u32; 2]) -> Result<Project>
         }
     }
     Ok(Project {
+        takes: BTreeMap::new(),
+        directions,
         source: source.canonicalize()?,
+        audio_track,
         size,
         words,
         scenes,

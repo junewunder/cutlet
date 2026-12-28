@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["faster-whisper>=1.1"]
+# dependencies = ["faster-whisper>=1.1", "av<17"]
 # ///
 import argparse
 import json

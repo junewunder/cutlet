@@ -6,50 +6,90 @@ use std::{fs, path::Path};
 pub fn player(p: &Project) -> Result<()> {
     let duration = p.validate()?;
     fs::create_dir_all("out")?;
-    let proxy = Path::new("out/source.mp4");
-    ensure!(
-        proxy.canonicalize().ok() != Some(p.source.canonicalize()?),
-        "choose a source outside out/"
-    );
-    let sha = fingerprint(&p.source)?;
-    if !proxy.exists() || fs::read_to_string("out/source.sha256").ok() != Some(sha.clone()) {
-        run(ff()
-            .arg("-i")
-            .arg(&p.source)
-            .args([
-                "-vf",
-                "scale='min(iw,960)':-2",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-g",
-                "15",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-            ])
-            .arg(proxy))?;
-        write("out/source.sha256", sha)?;
+    let mut sources = serde_json::Map::new();
+    let mut add =
+        |name: &str, file: &str, source: &Path, track: usize, duration: f64| -> Result<()> {
+            let proxy = Path::new("out").join(file);
+            let stamp = proxy.with_extension("sha256");
+            ensure!(
+                proxy.canonicalize().ok() != Some(source.canonicalize()?),
+                "choose a source outside out/"
+            );
+            let sha = format!("{}:{}", fingerprint(source)?, track);
+            if !proxy.exists() || fs::read_to_string(&stamp).ok() != Some(sha.clone()) {
+                run(ff()
+                    .arg("-i")
+                    .arg(source)
+                    .args([
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        &audio_map(track)?,
+                        "-vf",
+                        "scale='min(iw,960)':-2",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-g",
+                        "15",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:a",
+                        "aac",
+                        "-movflags",
+                        "+faststart",
+                    ])
+                    .arg(&proxy))?;
+                write(&stamp, sha)?;
+            }
+            let peaks = audio(&proxy, 1)?
+                .chunks(320)
+                .map(|block| block.iter().map(|x| x.abs()).fold(0f32, f32::max))
+                .collect::<Vec<_>>();
+            sources.insert(
+                name.into(),
+                json!({"file":file,"duration":duration,"peaks":peaks}),
+            );
+            Ok(())
+        };
+    add("original", "source.mp4", &p.source, p.audio_track, duration)?;
+    if !p.takes.is_empty() {
+        fs::create_dir_all("out/takes")?;
     }
-    let peaks = audio(proxy)?
-        .chunks(320)
-        .map(|block| block.iter().map(|x| x.abs()).fold(0f32, f32::max))
-        .collect::<Vec<_>>();
-    let edit: Value = serde_json::from_slice(&fs::read("edit.json")?)?;
+    for (name, t) in &p.takes {
+        add(
+            name,
+            &format!("takes/{name}.mp4"),
+            &t.source,
+            t.audio_track,
+            crate::media::duration(&probe(&t.source)?)?,
+        )?;
+    }
+    let mut edit: Value = serde_json::from_slice(&fs::read("edit.json")?)?;
+    if !p.directions.is_empty() {
+        edit["directions"] = json!(p.directions);
+    }
     write(
         "out/index.html",
         html(
             include_str!("../web/player.html"),
             include_str!("../web/dist/player.js"),
-            &json!([edit, duration, peaks]),
+            &json!([edit, sources]),
         ),
     )?;
     println!("{}", Path::new("out/index.html").canonicalize()?.display());
     Ok(())
+}
+pub fn screening(path: &Path, report: &Value) -> Result<()> {
+    write(
+        path,
+        html(
+            include_str!("../web/review.html"),
+            include_str!("../web/dist/review.js"),
+            report,
+        ),
+    )
 }
 pub fn notes(file: &Path) -> Result<()> {
     let report: Value = serde_json::from_slice(&fs::read("out/report.json")?)?;
@@ -78,6 +118,10 @@ pub fn notes(file: &Path) -> Result<()> {
                         && at <= t + r["duration"].as_f64().unwrap_or_default()
                 }),
             "invalid timestamp"
+        );
+        ensure!(
+            n.get("repeat_id").is_none(),
+            "editor decisions are not screening notes"
         );
         if !notes.contains(&n) {
             notes.push(n)

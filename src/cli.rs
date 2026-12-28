@@ -32,6 +32,10 @@ pub fn register(mut factory: Factory) -> Factory {
         "init",
         "Import a recording and propose reversible cuts",
         Arg::new("source").required(true),
+        Arg::new("audio-track")
+            .long("audio-track")
+            .default_value("1")
+            .help("Audio stream in file order, starting at 1"),
         words(),
         flag("vertical"),
         flag("replace-demo")
@@ -39,7 +43,12 @@ pub fn register(mut factory: Factory) -> Factory {
     add!(
         "transcribe",
         "Generate word timings using optional local Whisper",
-        Arg::new("model").long("model").default_value("small")
+        Arg::new("model").long("model").default_value("small"),
+        Arg::new("source").long("source"),
+        Arg::new("output")
+            .long("output")
+            .default_value("media/words.json"),
+        Arg::new("audio-track").long("audio-track")
     );
     add!(
         "rough",
@@ -50,6 +59,7 @@ pub fn register(mut factory: Factory) -> Factory {
     add!(
         "isolate",
         "Extract a person on transparent video with optional RVM",
+        Arg::new("take").long("take"),
         Arg::new("start").long("start").required(true),
         Arg::new("end").long("end").required(true),
         Arg::new("width").long("width").default_value("960"),
@@ -57,10 +67,45 @@ pub fn register(mut factory: Factory) -> Factory {
     );
     add!(
         "markers",
-        "Find source transients and dark intervals for sync and ending cuts"
+        "Find source transients and dark intervals for sync and ending cuts",
+        Arg::new("take").long("take")
     );
     add!("storyboard", "List visual directions and source intervals");
     add!("plan", "Validate the timeline and media");
+    add!(
+        "directions",
+        "Review spoken editing requests, including skipped footage",
+        Arg::new("id"),
+        Arg::new("status").long("status"),
+        Arg::new("reason").long("reason")
+    );
+    add!(
+        "script",
+        "Export a version for a teleprompter",
+        Arg::new("version").required(true)
+    );
+    add!(
+        "take",
+        "Append a recording or replace a scene range in a new version",
+        Arg::new("name").required(true),
+        Arg::new("file").required(true),
+        Arg::new("from").long("from").default_value("main"),
+        Arg::new("replace")
+            .long("replace")
+            .value_name("FIRST[..LAST]"),
+        Arg::new("audio-track")
+            .long("audio-track")
+            .default_value("1"),
+        words()
+    );
+    add!(
+        "repeats",
+        "Audit edited dialogue for repeated words and phrases",
+        Arg::new("id"),
+        Arg::new("decision").long("decision"),
+        Arg::new("reason").long("reason"),
+        flag("strict")
+    );
     add!("demo", "Generate the narrated example footage");
     add!("player", "Build the waveform editor");
     add!(
@@ -115,15 +160,65 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 .map(|path| transcript(Path::new(path)))
                 .transpose()?
                 .unwrap_or_default();
-            let project = rough(Path::new(value(m, "source").unwrap()), timings, size)?;
+            let project = rough(
+                Path::new(value(m, "source").unwrap()),
+                timings,
+                size,
+                value(m, "audio-track").unwrap().parse()?,
+            )?;
+            crate::editing::show(&project);
             return save(edit, &project);
         }
         _ => {}
     }
-    let p = Project::load()?;
+    let mut p = Project::load()?;
+    crate::editing::scan(&mut p);
+    let recording = || -> Result<(&Path, usize)> {
+        if let Some(name) = value(m, "take") {
+            let take = p
+                .takes
+                .get(name)
+                .ok_or_else(|| anyhow::anyhow!("unknown take {name}"))?;
+            Ok((&take.source, take.audio_track))
+        } else {
+            Ok((&p.source, p.audio_track))
+        }
+    };
     match action {
+        "repeats" => {
+            return crate::repeats::review(
+                &p,
+                value(m, "id"),
+                value(m, "decision"),
+                value(m, "reason"),
+                m.get_flag("strict"),
+            );
+        }
+        "directions" => {
+            return crate::editing::review(
+                p,
+                value(m, "id"),
+                value(m, "status"),
+                value(m, "reason"),
+            );
+        }
+        "script" => return crate::editing::script(p, value(m, "version").unwrap()),
+        "take" => {
+            return crate::editing::add_take(
+                p,
+                value(m, "name").unwrap(),
+                Path::new(value(m, "file").unwrap()),
+                value(m, "audio-track").unwrap().parse()?,
+                value(m, "words")
+                    .map(|f| transcript(Path::new(f)))
+                    .transpose()?
+                    .unwrap_or_default(),
+                value(m, "from").unwrap(),
+                value(m, "replace"),
+            );
+        }
         "isolate" => crate::isolate::isolate(
-            &p.source,
+            recording()?.0,
             value(m, "start").unwrap().parse()?,
             value(m, "end").unwrap().parse()?,
             value(m, "width").unwrap().parse()?,
@@ -131,25 +226,48 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
         )?,
         "transcribe" => {
             fs::create_dir_all("media")?;
-            ensure!(
-                !Path::new("media/words.json").exists(),
-                "media/words.json exists. Move the previous transcript first"
-            );
+            let output = value(m, "output").unwrap();
+            let input = value(m, "source").map(Path::new);
+            let track = value(m, "audio-track")
+                .map(str::parse)
+                .transpose()?
+                .unwrap_or(if input.is_some() { 1 } else { p.audio_track });
+            ensure!(!Path::new(output).exists(), "{output} already exists");
+            let temp = tempfile::tempdir()?;
+            let voice = temp.path().join("voice.wav");
+            run(ff()
+                .arg("-i")
+                .arg(input.unwrap_or(&p.source))
+                .args([
+                    "-map",
+                    &audio_map(track)?,
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
+                ])
+                .arg(&voice))?;
             let worker = tempfile::Builder::new().suffix(".py").tempfile()?;
             fs::write(worker.path(), include_bytes!("../workers/transcribe.py"))?;
             let status = std::process::Command::new("uv")
                 .arg("run")
                 .arg(worker.path())
-                .arg(p.source)
+                .arg(voice)
+                .args(["--output", output])
                 .args(["--model", value(m, "model").unwrap()])
                 .status()?;
             ensure!(status.success(), "transcription failed");
-            println!(
-                "Saved media/words.json. Run cutlet rough --words media/words.json --apply to recut."
-            );
+            println!("Saved {output}");
+            crate::editing::show_notes(&crate::editing::detect(
+                "transcript",
+                &transcript(Path::new(output))?,
+            ));
         }
         "markers" => {
-            let markers = crate::qc::markers(&p.source)?;
+            let (source, track) = recording()?;
+            let markers = crate::qc::markers(source, track)?;
             fs::create_dir_all("out")?;
             save("out/markers.json", &markers)?;
             println!("{}", serde_json::to_string_pretty(&markers)?);
@@ -159,7 +277,18 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 .map(|path| transcript(Path::new(path)))
                 .transpose()?
                 .unwrap_or(p.words);
-            let edit = rough(&p.source, timings, p.size)?;
+            ensure!(
+                p.takes.is_empty() || !m.get_flag("apply"),
+                "rough --apply would remove other takes, use take instead"
+            );
+            let mut edit = rough(&p.source, timings, p.size, p.audio_track)?;
+            edit.directions.extend(p.directions);
+            if let Some(decisions) = p.extra.remove("repeat_decisions") {
+                edit.extra.insert("repeat_decisions".into(), decisions);
+            }
+            edit.notes
+                .extend(p.notes.into_iter().filter(|n| n["repeat_id"].is_string()));
+            crate::editing::show(&edit);
             fs::create_dir_all("out")?;
             save("out/rough.json", &edit)?;
             if m.get_flag("apply") {
@@ -177,16 +306,18 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
         }
         "storyboard" => {
             p.validate()?;
+            crate::editing::show(&p);
             for (version, ids) in &p.versions {
                 println!("{version}");
                 for id in ids {
                     let s = &p.scenes[id];
                     println!(
-                        "{id} {:.3}–{:.3} {} {}",
+                        "{id} {:.3}–{:.3} {} {} [{}]",
                         s.start,
                         s.end,
                         if s.keep { "keep" } else { "skip" },
-                        s.intent
+                        s.intent,
+                        s.take.as_deref().unwrap_or("original")
                     )
                 }
             }
@@ -197,6 +328,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
         }
         "release" => render::release(&p, value(m, "approval"))?,
         "render" | "review" => {
+            crate::editing::show(&p);
             render::build(&p, None)?;
         }
         _ => unreachable!(),

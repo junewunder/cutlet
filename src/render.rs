@@ -12,6 +12,7 @@ fn key(v: Value) -> String {
 }
 fn input_hashes(p: &Project) -> Result<Value> {
     let mut files = std::collections::BTreeSet::from([&p.source]);
+    files.extend(p.takes.values().map(|t| &t.source));
     if let Some(b) = &p.bed {
         files.insert(&b.path);
     }
@@ -53,7 +54,6 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         .map_err(anyhow::Error::msg)?;
     let inputs = input_hashes(p)?;
     let base = key(json!([
-        inputs[p.source.to_string_lossy().as_ref()],
         p.size,
         font_hash,
         hash(include_str!("encode.rs")),
@@ -70,6 +70,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
     let mut report =
         json!({"edit":fingerprint("edit.json")?,"inputs":inputs,"scenes":{},"versions":{}});
     let mut failed = false;
+    let mut editor_flags = Vec::new();
     for (name, order) in &p.versions {
         let active = order
             .iter()
@@ -107,9 +108,22 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
                     assets.push(&inputs[a.to_string_lossy().as_ref()])
                 }
                 let captions = p.cues(s);
+                let (source, track, _) = p.recording(s);
                 let k = key(json!([
-                    s.layers, base, assets, s.start, s.end, s.gain, s.zoom, s.title, s.broll,
-                    s.sfx, s.slide, captions
+                    inputs[source.to_string_lossy().as_ref()],
+                    track,
+                    s.layers,
+                    base,
+                    assets,
+                    s.start,
+                    s.end,
+                    s.gain,
+                    s.zoom,
+                    s.title,
+                    s.broll,
+                    s.sfx,
+                    s.slide,
+                    captions
                 ]));
                 let clip = dir.join(format!("{k}.mov"));
                 let made = cached(&clip, |dest| encode::scene(p, s, &font, dest))?;
@@ -137,7 +151,11 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         cached(&master, |dest| encode::assemble(&clips, bed, dest))?;
         let local = output.join(format!("{name}.mp4"));
         ensure!(
-            local.canonicalize().ok() != Some(p.source.canonicalize()?),
+            local.canonicalize().ok().is_none_or(|path| !inputs
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|input| Path::new(input).canonicalize().ok().as_ref() == Some(&path))),
             "output would overwrite source"
         );
         fs::copy(&master, &local)?;
@@ -168,7 +186,21 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
             j["clip"] = json!(window);
             j["sha256"] = json!(fingerprint(&window)?);
         }
-        let mut v = qc::inspect(&local, p.size, total, &clips, &timeline, &mut joins)?;
+        let mut repeats = if focus.is_none() {
+            crate::repeats::scan(p, name, order)
+        } else {
+            vec![]
+        };
+        let mut v = qc::inspect(
+            &local,
+            p.size,
+            total,
+            &clips,
+            &timeline,
+            &mut joins,
+            &mut repeats,
+        )?;
+        editor_flags.extend(repeats);
         v["file"] = json!(local.canonicalize()?);
         v["master"] = json!(master);
         v["sha256"] = json!(fingerprint(&local)?);
@@ -188,15 +220,12 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         report["edit"] == fingerprint("edit.json")?,
         "edit changed during render"
     );
+    if focus.is_none() {
+        fs::create_dir_all(".cutlet")?;
+        save(".cutlet/repeats.json", &editor_flags)?;
+    }
     save(output.join("report.json"), &report)?;
-    write(
-        output.join("review.html"),
-        html(
-            include_str!("../web/review.html"),
-            include_str!("../web/dist/review.js"),
-            &report,
-        ),
-    )?;
+    crate::ui::screening(&output.join("review.html"), &report)?;
     println!("{}", output.canonicalize()?.join("review.html").display());
     ensure!(!failed, "QC failed");
     if focus.is_none() {

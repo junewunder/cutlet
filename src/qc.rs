@@ -65,6 +65,7 @@ pub fn inspect(
     clips: &[PathBuf],
     timeline: &[Value],
     joins: &mut [Value],
+    repeats: &mut [crate::repeats::Finding],
 ) -> Result<Value> {
     let info = probe(path)?;
     let streams = info["streams"].as_array().context("missing streams")?;
@@ -146,7 +147,8 @@ pub fn inspect(
     {
         warnings.push(format!("possible flash at frame {}", i + 1))
     }
-    let samples = audio(path)?;
+    let samples = audio(path, 1)?;
+    crate::repeats::previews(&samples, repeats)?;
     let level = db(&samples);
     if level < -43. {
         errors.push("program silent or too quiet".into())
@@ -192,8 +194,8 @@ pub fn inspect(
 }
 
 /// Candidate edit points only. A transient can be speech and darkness can be intentional.
-pub fn markers(path: &Path) -> Result<Value> {
-    let sound = audio(path)?;
+pub fn markers(path: &Path, track: usize) -> Result<Value> {
+    let sound = audio(path, track)?;
     let envelope = sound
         .as_chunks::<160>()
         .0

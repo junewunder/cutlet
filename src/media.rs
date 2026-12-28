@@ -50,11 +50,23 @@ pub fn duration(info: &Value) -> Result<f64> {
         .context("missing duration")?
         .parse()?)
 }
-pub fn audio(path: &Path) -> Result<Vec<f32>> {
-    Ok(run(ff()
-        .arg("-i")
-        .arg(path)
-        .args(["-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]))?
+pub fn audio_map(track: usize) -> Result<String> {
+    let index = track.checked_sub(1).context("audio tracks start at 1")?;
+    Ok(format!("0:a:{index}"))
+}
+pub fn audio(path: &Path, track: usize) -> Result<Vec<f32>> {
+    Ok(run(ff().arg("-i").arg(path).args([
+        "-map",
+        &audio_map(track)?,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-f",
+        "s16le",
+        "-",
+    ]))?
     .as_chunks::<2>()
     .0
     .iter()

@@ -1,11 +1,13 @@
 mod cli;
 mod demo;
+mod editing;
 mod encode;
 mod isolate;
 mod media;
 mod project;
 mod qc;
 mod render;
+mod repeats;
 mod ui;
 use std::process::ExitCode;
 use wf::{
@@ -97,7 +99,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
     for _ in 0..3 {
         let ask = Ask {
             prompt: format!(
-                "Edit only edit.json. Follow SKILL.md. Address the brief and run render before submitting.\n\n{}{feedback}",
+                "Edit only edit.json. Follow SKILL.md. Review cutlet directions across all recordings, including skipped material, and account for editorial requests. Audit cutlet repeats on the kept dialogue. Resolve retries internally and record exceptions in repeat_decisions. Never send repeat flags to the operator. Address the brief and run render before submitting.\n\n{}{feedback}",
                 brief
             ),
             may_run: vec![plan(), render(), evidence_check()],
