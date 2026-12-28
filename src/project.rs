@@ -16,6 +16,8 @@ pub struct Word {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Asset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
     pub path: PathBuf,
     #[serde(default)]
     pub start: f64,
@@ -61,6 +63,10 @@ pub struct Scene {
     pub end: f64,
     pub gain: f64,
     pub zoom: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<crate::screen::Target>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<crate::screen::Move>,
     pub keep: bool,
     pub title: String,
     pub intent: String,
@@ -255,13 +261,17 @@ impl Project {
                 "{id} invalid range"
             );
             ensure!(
-                (-30.0..=18.).contains(&s.gain) && (1.0..=2.).contains(&s.zoom),
+                (-30.0..=18.).contains(&s.gain) && (1.0..=6.).contains(&s.zoom),
                 "{id} invalid gain or zoom"
             );
+            s.validate_motion(id)?;
             if let Some(b) = &s.broll {
+                let speed = b.speed.unwrap_or(1.);
+                ensure!((0.25..=16.).contains(&speed), "{id}: invalid B-roll speed");
                 ensure!(
                     b.start >= 0.
-                        && b.start + s.end - s.start <= duration(&probe(&b.path)?)? + 0.001,
+                        && b.start + (s.end - s.start) * speed
+                            <= duration(&probe(&b.path)?)? + 0.001,
                     "{id} short B-roll"
                 )
             }
@@ -303,7 +313,8 @@ impl Project {
             }
             if let Some(a) = &s.sfx {
                 ensure!(
-                    a.path.is_file()
+                    a.speed.is_none()
+                        && a.path.is_file()
                         && (0.0..s.end - s.start).contains(&a.at)
                         && (-60.0..=0.).contains(&a.gain),
                     "{id} invalid cue"
@@ -324,7 +335,7 @@ impl Project {
         }
         if let Some(b) = &self.bed {
             ensure!(
-                b.path.is_file() && (-60.0..=0.).contains(&b.gain),
+                b.speed.is_none() && b.path.is_file() && (-60.0..=0.).contains(&b.gain),
                 "invalid bed"
             )
         }
@@ -485,6 +496,8 @@ pub fn rough(
                     keep,
                     gain: 0.,
                     zoom: 1.,
+                    target: None,
+                    moves: vec![],
                     title: String::new(),
                     intent: if text.is_empty() {
                         reason.into()

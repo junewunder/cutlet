@@ -29,6 +29,11 @@ pub fn register(mut factory: Factory) -> Factory {
         }
     }
     add!(
+        "activity",
+        "Index screen changes and waits",
+        Arg::new("source").required(true)
+    );
+    add!(
         "init",
         "Import a recording and propose reversible cuts",
         Arg::new("source").required(true),
@@ -132,6 +137,7 @@ pub fn register(mut factory: Factory) -> Factory {
 
 fn execute(action: &str, m: &ArgMatches) -> Result<()> {
     match action {
+        "activity" => return crate::screen::index(Path::new(value(m, "source").unwrap())),
         "demo" => return demo::generate(),
         "evidence" | "check" => {
             let report = render::evidence()?;

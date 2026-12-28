@@ -782,3 +782,64 @@ fn finished_mix_ducks_and_retargets_without_remaking_scenes() {
     };
     assert!(tone(26000) > tone(6400) * 2.);
 }
+
+fn screen_fixture(s: &Studio) -> Value {
+    assert!(Command::new("ffmpeg").current_dir(s.0.path()).args([
+        "-loglevel","error","-f","lavfi","-i",
+        "color=blue:s=640x360:r=30:d=5,drawbox=x=440:y=140:w=80:h=80:c=red:t=fill:enable='gte(t,1.2)',drawbox=c=green:t=fill:enable='gte(t,3)'",
+        "-f","lavfi","-i","sine=d=5","screen.mp4"]).status().unwrap().success());
+    let mut p = s.json("edit.json");
+    p["words"] = json!([]);
+    p["versions"] = json!({"main":["a"]});
+    p["scenes"] = json!({"a":{"start":0,"end":2,"zoom":1,"keep":true,"gain":0,"title":"","text":"","intent":"","reason":"",
+        "moves":[{"at":1,"zoom":2,"target":[0.75,0.5]}],
+        "broll":{"path":"screen.mp4","speed":2}}});
+    p
+}
+fn center(s: &Studio, t: &str) -> [u8; 3] {
+    let o = Command::new("ffmpeg")
+        .args(["-ss", t, "-i"])
+        .arg(s.path("out/main.mp4"))
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "crop=2:2",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    o.stdout[..3].try_into().unwrap()
+}
+#[test]
+fn screen_activity_and_motion() {
+    let s = Studio::new();
+    let mut p = screen_fixture(&s);
+    s.run(&["activity", "screen.mp4"]);
+    let events = s.json("out/events.json");
+    let events = events.as_array().unwrap();
+    assert!(events.iter().any(|e| e["kind"] == "idle"));
+    assert!(events.iter().any(|e| e["kind"] == "page" && e["at"] == 3.));
+    let region = events.iter().find(|e| e["kind"] == "region").unwrap();
+    assert_eq!(region["at"], 1.2);
+    p["scenes"]["a"]["moves"][0]["target"] = region["box"].clone();
+    s.save(&p);
+    let v = s.build();
+    assert_eq!(v["versions"]["main"]["frames"], 60);
+    assert!(center(&s, "0.25")[2] > 200);
+    assert!(center(&s, "1.1")[0] > 200);
+    assert!(center(&s, "1.7")[1] > 100);
+    p["source"] = json!("screen.mp4");
+    p["scenes"]["a"]["broll"] = Value::Null;
+    s.save(&p);
+    assert_ne!(s.build()["scenes"]["a"]["key"], v["scenes"]["a"]["key"]);
+    assert!(center(&s, "1.1")[2] > 200);
+    assert!(center(&s, "1.7")[0] > 200);
+    p["scenes"]["a"]["speed"] = json!(2);
+    s.save(&p);
+    assert!(s.fail(&["plan"]).contains("only inside broll"));
+}

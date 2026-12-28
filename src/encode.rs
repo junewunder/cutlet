@@ -73,14 +73,21 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
     cmd.args(["-ss", &s.start.to_string(), "-t", &len, "-i"])
         .arg(source);
     let mut index = 0;
+    let speed = s.broll.as_ref().and_then(|b| b.speed).unwrap_or(1.);
     if let Some(b) = &s.broll {
+        let len = ((s.end - s.start) * speed).to_string();
         cmd.args(["-ss", &b.start.to_string(), "-t", &len, "-i"])
             .arg(&b.path);
         index += 1;
     }
-    let [zw, zh] = p.size.map(|x| 2 * (x as f64 * s.zoom / 2.).ceil() as u32);
+    let timing = if speed == 1. {
+        String::new()
+    } else {
+        format!("settb=AVTB,setpts=(PTS-STARTPTS)/{speed},")
+    };
+    let framing = s.framing(p.size);
     let mut filters = vec![format!(
-        "[{index}:v]fps=30,scale={zw}:{zh}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={frames},setpts=PTS-STARTPTS[v{index}]"
+        "[{index}:v]{timing}fps=30,{framing},setsar=1,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={frames},setpts=PTS-STARTPTS[v{index}]"
     )];
     if let Some(art) = &s.art {
         cmd.arg("-i").arg(art);

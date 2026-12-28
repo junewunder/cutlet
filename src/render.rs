@@ -57,6 +57,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         p.size,
         font_hash,
         hash(include_str!("encode.rs")),
+        hash(include_str!("screen.rs")),
         hash(include_str!("project.rs")),
         hash(include_str!("render.rs")),
         hash(run(ff().arg("-version"))?)
@@ -119,6 +120,8 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
                     s.end,
                     s.gain,
                     s.zoom,
+                    s.target,
+                    s.moves,
                     s.title,
                     s.broll,
                     s.sfx,

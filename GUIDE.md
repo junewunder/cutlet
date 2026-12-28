@@ -63,6 +63,10 @@ The helper compares mic audio near both ends. Each result gives the delay in sec
 
 Split at visual changes. For a scene starting at 12.4 seconds, set `"broll": {"path": "media/screen-TAKE.mp4", "start": 12.4}` to show the synchronized screen. Update the B-roll start when trimming the scene. Omit B-roll to return to camera. Review the rendered master to see the switches.
 
+Run `cutlet activity media/screen-TAKE.mp4` before matching screen action to speech. It replaces `out/events.json` with source seconds for broad changes (page), smaller changes (region) and waits of about a second or more (idle). It samples five times a second. Scrolling can look like page changes and small cursor movements can disappear. Confirm in playback.
+
+For a wait, set `"speed":3` inside broll to consume three source seconds per scene second (0.25–16×). Split at speed changes and update each start. Narration always runs at normal speed. On the scene, set `"zoom":1,"target":[0.5,0.5],"moves":[{"at":1.2,"zoom":1.6,"target":[0.2,0.3,0.1,0.2]}]`. Camera or B-roll eases between keyframes in scene seconds, then holds. Repeat a keyframe to delay a move. Target is a normalized source point or an event box [left, top, width, height]. The crop centers on it where possible. Zoom ranges from 1 to 6.
+
 ### Spoken directions and reshoots
 
 Say “Editor agent” or “Note to the editor” before a request. “End direction” marks its end. The scanner also recognizes phrases such as “switch to camera.” It searches every timed transcript, including skipped material. It keeps up to 35 seconds of context and tolerates pauses up to five seconds after “Editor agent.” Review the transcript for less explicit cues. A rough cut skips whole speech blocks covered by an explicit address. Mixed dialogue and ambiguous cues stay available for manual editing. Restore false positives in the player.
@@ -95,7 +99,7 @@ The editor listens to the A/B clips in `.cutlet/retries/` when a matching master
 
 The edit stores half-open source ranges in seconds. One A-roll recording can contain many takes. Each version lists unique scene IDs in playback order. Copy a version, replace the first ID and reuse the same body. Add as many versions as needed. The included question and direct cuts demonstrate this. A shared scene changes everywhere. Duplicate it with a new ID for a version-specific change.
 
-Every scene has start, end, keep, text, reason, intent, title, zoom and gain in dB. Text and intent guide the editor. Timed words drive burned captions. Set top-level captions to false to disable them. Set size to even dimensions and font to a fontconfig family. Output is center-cropped, 30 fps H.264 with stereo AAC. Optional scene fields can be combined as below.
+Every scene has start, end, keep, text, reason, intent, title, zoom and gain in dB. Text and intent guide the editor. Timed words drive burned captions. Set top-level captions to false to disable them. Set size to even dimensions and font to a fontconfig family. By default output is center-cropped, 30 fps H.264 with stereo AAC. Optional scene fields can be combined as below.
 
 ```json
 {

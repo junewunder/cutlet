@@ -8,6 +8,7 @@ mod project;
 mod qc;
 mod render;
 mod repeats;
+mod screen;
 mod ui;
 use std::process::ExitCode;
 use wf::{
