@@ -1,3 +1,4 @@
+mod browser;
 mod cli;
 mod color;
 mod demo;
@@ -6,6 +7,7 @@ mod editing;
 mod encode;
 mod isolate;
 mod media;
+mod pages;
 mod privacy;
 mod project;
 mod qc;
@@ -93,7 +95,7 @@ fn media_check(name: &str, action: &str) -> RunCheck {
 
 fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
     let gate = [
-        Check::may_change([String::from("edit.json")])?,
+        Check::may_change(["edit.json", "pages/**"])?,
         Check::Run(plan()),
         Check::Run(render()),
         Check::Run(evidence_check()),
@@ -104,7 +106,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
     for _ in 0..3 {
         let ask = Ask {
             prompt: format!(
-                "Edit only edit.json. Follow SKILL.md. Review cutlet directions across all recordings, including skipped material, and account for editorial requests. Audit cutlet repeats on the kept dialogue. Resolve retries internally and record exceptions in repeat_decisions. Never send repeat flags to the operator. Address the brief and run render before submitting.\n\n{}{feedback}",
+                "Edit only edit.json and pages/. Follow SKILL.md. Review cutlet directions across all recordings, including skipped material, and account for editorial requests. Audit cutlet repeats on the kept dialogue. Resolve retries internally and record exceptions in repeat_decisions. Never send repeat flags to the operator. Address the brief and run render before submitting.\n\n{}{feedback}",
                 brief
             ),
             may_run: vec![plan(), render(), evidence_check()],

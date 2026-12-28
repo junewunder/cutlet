@@ -1164,3 +1164,174 @@ fn outline_tracks_alpha_in_output_pixels() {
     s.save(&p);
     assert!(s.fail(&["plan"]).contains("#RRGGBB"));
 }
+
+fn page_browser() -> bool {
+    if [
+        "chromium-browser",
+        "chromium",
+        "google-chrome",
+        "google-chrome-stable",
+    ]
+    .iter()
+    .any(|bin| {
+        Command::new(bin)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }) {
+        return true;
+    }
+    use std::io::Write;
+    writeln!(
+        std::io::stderr(),
+        "SKIPPED HTML layer test: Chromium or Chrome missing"
+    )
+    .unwrap();
+    false
+}
+
+#[test]
+fn pages_seek_composite_and_cache() {
+    if !page_browser() {
+        return;
+    }
+    let s = Studio::new();
+    let mut p = screen_fixture(&s);
+    p["scenes"]["a"]["moves"] = json!([]);
+    p["scenes"]["a"]["end"] = json!(1);
+    p["words"] = json!([{"text":"demo","start":0.3,"end":0.45}]);
+    p["captions"] = json!(false);
+    for name in ["css", "js"] {
+        fs::create_dir_all(s.path(&format!("pages/{name}"))).unwrap();
+    }
+    fs::write(
+        s.path("pages/css/index.html"),
+        r#"<link rel=stylesheet href="colors.css"><style>
+      @keyframes move{from{transform:translateX(0)}to{transform:translateX(300px)}}
+      div{position:absolute;left:0;top:0;width:10px;height:48px;animation:move 1s linear both}
+      </style><div></div>
+      <b style="position:absolute;left:0;top:50px;width:10px;height:20px;background:yellow"></b>
+      <script>document.querySelector("b").animate([{transform:"translateX(0px)"},{transform:"translateX(300px)"}],1000)</script>"#,
+    )
+    .unwrap();
+    s.save(&p);
+    let css = s.path("pages/css/colors.css");
+    fs::write(&css, "div{background:red}").unwrap();
+    fs::write(s.path("pages/js/index.html"),r#"<canvas width=640 height=360 style="position:absolute;top:0;left:0"></canvas><script>
+      const {width,height,words,props,duration}=window.cutlet;
+      if(width!==640||height!==360||duration!==0.5||words[0].text!=='demo'||Math.abs(words[0].start-.1)>1e-6)throw Error();
+      window.seek=async t=>{await new Promise(r=>setTimeout(r,2)); const g=document.querySelector('canvas').getContext('2d');
+      g.clearRect(0,0,width,height);g.fillStyle=props.color;g.fillRect(Math.round(t*300),100,10,48)}
+      </script>"#).unwrap();
+    let a = json!({"path":"pages/css/index.html","at":0,"duration":0.5,"width":1,"x":0.5,"y":0.5});
+    let mut b = a.clone();
+    b["path"] = json!("pages/js/index.html");
+    b["at"] = json!(0.2);
+    b["props"] = json!({"color":"lime"});
+    let mut c = a.clone();
+    c["y"] = json!(0.95);
+    p["scenes"]["a"]["layers"] = json!([a, b, c]);
+    s.save(&p);
+    assert!(
+        s.run(&["animate", "pages/css/index.html"])
+            .contains("render page")
+    );
+    let log = s.run(&["render"]);
+    assert_eq!(log.matches("reuse page").count(), 2, "{log}");
+    let decoded = Command::new("ffmpeg")
+        .arg("-i")
+        .arg(s.path("out/main.mp4"))
+        .args(["-an", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    let rgb = |f: usize, x: usize, y: usize| {
+        let k = ((f * 360 + y) * 640 + x) * 3;
+        &decoded[k..k + 3]
+    };
+    for n in [6, 7, 12, 14] {
+        assert!(rgb(n, n * 10 + 5, 20)[0] > 190, "css {n}");
+        assert!(rgb(n, n * 10 + 5, 60)[1] > 190, "Web Animations {n}");
+        assert!(rgb(n, n * 10 + 5, 180)[0] > 190, "reuse {n}");
+        assert!(rgb(n, (n - 6) * 10 + 5, 120)[1] > 190, "seek {n}");
+        assert!(rgb(n, 400, 80)[2] > 190);
+    }
+    assert!(rgb(15, 155, 20)[2] > 190);
+    assert!(!s.run(&["render"]).contains("render page"));
+    let before = s.json("out/report.json");
+    s.run(&["privacy"]);
+    let log = s.fail(&["release"]);
+    let token = log
+        .split("cutlet release ")
+        .last()
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    s.run(&["release", token]);
+    assert_eq!(
+        fs::read_to_string(s.path(&format!("out/approved/{token}/pages/css/colors.css"))).unwrap(),
+        "div{background:red}"
+    );
+    fs::write(css, "div{background:yellow}").unwrap();
+    s.fail(&["check"]);
+    assert!(s.run(&["render"]).contains("render page pages/css"));
+    assert_ne!(
+        before["versions"]["main"]["sha256"],
+        s.json("out/report.json")["versions"]["main"]["sha256"]
+    );
+    fs::write(s.path("pages/css/unreferenced"), "other").unwrap();
+    assert!(
+        s.run(&["animate", "pages/css/index.html"])
+            .contains("render page")
+    );
+}
+
+#[test]
+fn pages_block_external_requests_and_fail_on_errors() {
+    if !page_browser() {
+        return;
+    }
+    let s = Studio::new();
+    let page = "pages/bad/page.html";
+    fs::create_dir_all(s.path("pages/bad")).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let network = format!(
+        "<script>fetch('http://{}/').catch(()=>{{}})</script>",
+        listener.local_addr().unwrap()
+    );
+    for html in [
+        network.as_str(),
+        "<script>throw Error('oops')</script>",
+        "<img src=missing.png>",
+        "<script>window.seek=async()=>{throw Error()}</script>",
+        "<link rel=stylesheet href='../outside.css'>",
+    ] {
+        fs::write(s.path(page), html).unwrap();
+        s.fail(&["animate", page, "--duration", "0.1"]);
+    }
+    assert!(listener.accept().is_err());
+    fs::write(s.path(page), "<body style='background:purple'>").unwrap();
+    s.run(&["animate", page, "--duration", "0.1"]);
+    let opaque = Command::new("ffmpeg")
+        .arg("-i")
+        .arg(s.path("out/animation.mov"))
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "crop=2:2",
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(&opaque[..4], &[128, 0, 128, 255]);
+    std::os::unix::fs::symlink(s.path("edit.json"), s.path("pages/bad/link")).unwrap();
+    s.fail(&["animate", page, "--duration", "0.1"]);
+}

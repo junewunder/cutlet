@@ -26,7 +26,11 @@ fn input_hashes(p: &Project) -> Result<Value> {
     for file in files {
         hashes.insert(
             file.to_string_lossy().into_owned(),
-            json!(fingerprint(file)?),
+            json!(if crate::pages::html(file) {
+                crate::pages::fingerprint_page(file)?
+            } else {
+                fingerprint(file)?
+            }),
         );
     }
     Ok(Value::Object(hashes))
@@ -53,6 +57,9 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
     let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
         .map_err(anyhow::Error::msg)?;
     let inputs = input_hashes(p)?;
+    let original = p;
+    let resolved = crate::pages::resolve(p, &inputs, focus)?;
+    let p = resolved.as_ref();
     let colors = crate::color::Plan::new(p)?;
     let base = key(json!([
         colors.key,
@@ -96,7 +103,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         for (i, &id) in ids.iter().enumerate() {
             let s = &p.scenes[id];
             if report["scenes"][id].is_null() {
-                let mut assets = s
+                let mut assets = original.scenes[id]
                     .layers
                     .iter()
                     .map(|l| &inputs[l.path.to_string_lossy().as_ref()])
@@ -300,6 +307,7 @@ pub fn release(p: &Project, approval: Option<&str>) -> Result<()> {
     let privacy = crate::privacy::cleared(&report)?;
     let digest = key(json!([
         privacy,
+        report["inputs"],
         report["edit"],
         versions.values().map(|v| &v["sha256"]).collect::<Vec<_>>()
     ]));
@@ -315,6 +323,7 @@ pub fn release(p: &Project, approval: Option<&str>) -> Result<()> {
         fs::copy(v["master"].as_str().unwrap(), &dest)?;
         ensure!(v["sha256"] == fingerprint(dest)?, "master changed")
     }
+    crate::pages::snapshot(p, &folder, &report["inputs"])?;
     save(folder.join("privacy.json"), &privacy)?;
     save(folder.join("report.json"), &report)?;
     fs::copy("edit.json", folder.join("edit.json"))?;

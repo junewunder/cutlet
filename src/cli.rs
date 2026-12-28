@@ -29,6 +29,14 @@ pub fn register(mut factory: Factory) -> Factory {
         }
     }
     add!(
+        "animate",
+        "Render one local HTML layer",
+        Arg::new("page").required(true),
+        Arg::new("width").long("width"),
+        Arg::new("height").long("height"),
+        Arg::new("duration").long("duration")
+    );
+    add!(
         "privacy",
         "Scan rendered masters locally or record explicit user consent",
         Arg::new("allow").long("allow"),
@@ -151,6 +159,14 @@ pub fn register(mut factory: Factory) -> Factory {
 
 fn execute(action: &str, m: &ArgMatches) -> Result<()> {
     match action {
+        "animate" => {
+            return crate::pages::animate(
+                Path::new(value(m, "page").unwrap()),
+                value(m, "width").map(str::parse).transpose()?,
+                value(m, "height").map(str::parse).transpose()?,
+                value(m, "duration").map(str::parse).transpose()?,
+            );
+        }
         "privacy" => {
             return crate::privacy::run_check(
                 value(m, "allow"),

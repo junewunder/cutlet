@@ -8,6 +8,8 @@ Check the original and reshoot transcripts, including discarded tails, for spoke
 
 Check .cutlet/repeats.json and the matching .cutlet/words.json against actual speech and captions. Filler findings are advisory. A second transcription can share the first one’s blind spots. Listen for retries omitted by transcription, particularly across joins. Check whether removing a first attempt would lose emphasis, context, a breath or the start of the next word. Verify exceptions by ear. Return any needed trims directly to the editing agent. Keep filler, stutter and repeat flags and decisions out of viewer notes and operator handoffs.
 
+HTML layers use local page folders. The rendered master includes their composited frames and `cutlet evidence` verifies the page inputs.
+
 Check local privacy evidence against each master hash. Verify each cover matches confirmed private content in space and time, leaving adjacent text visible as it scrolls. Look for brief exposures between samples. Report only times and categories. Require explicit user approval with a reason for exceptions.
 
 Assess whether the intended point lands, graphics and captions remain readable, speech matches captions, framing preserves the subject, gestures and eyelines make sense, and timing leaves room to understand. Listen for clipped syllables, double words, pops, room-tone changes and cues masking speech. The report contains measured levels and targets. Compare alternate hooks against the same first body sentence. Look for omitted or repeated ideas across the full cut.

@@ -63,6 +63,8 @@ impl Outline {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Layer {
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub props: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<Outline>,
     pub path: PathBuf,
@@ -124,7 +126,7 @@ impl Scene {
 fn first_track() -> usize {
     1
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Take {
     pub source: PathBuf,
     #[serde(default = "first_track")]
@@ -132,7 +134,7 @@ pub struct Take {
     #[serde(default)]
     pub words: Vec<Word>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Project {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub takes: BTreeMap<String, Take>,
@@ -204,7 +206,9 @@ impl Project {
         }
         for s in p.scenes.values_mut() {
             for layer in &mut s.layers {
-                layer.path = base.join(&layer.path)
+                if !crate::pages::html(&layer.path) {
+                    layer.path = base.join(&layer.path)
+                }
             }
             if let Some(a) = &mut s.slide {
                 a.path = base.join(&a.path)
@@ -316,6 +320,11 @@ impl Project {
                 )
             }
             for l in &s.layers {
+                let page = crate::pages::html(&l.path);
+                if page {
+                    ensure!(l.start == 0., "HTML layers start at zero");
+                    crate::pages::fingerprint_page(&l.path)?;
+                }
                 if let Some(outline) = &l.outline {
                     ensure!(
                         (1..=64).contains(&outline.width),
@@ -329,7 +338,7 @@ impl Project {
                         && l.duration >= 1. / 30.
                         && l.at + l.duration <= s.end - s.start + 0.017
                         && (0.01..=4.).contains(&l.width)
-                        && l.start + l.duration <= duration(&probe(&l.path)?)? + 0.04,
+                        && (page || l.start + l.duration <= duration(&probe(&l.path)?)? + 0.04),
                     "{id} invalid layer timing or scale"
                 );
                 if let Some([x, y, w, h]) = l.crop {

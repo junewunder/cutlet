@@ -143,6 +143,20 @@ A layer accepts `"outline":{"color":"#00ff00","width":8}`. Width is 1–64 outpu
 
 For alpha layers, `info` and `slices` give visible edge contact after crop, flip and scale. The report counts alpha ≥ 128, with the longest continuous run and maximum total in output pixels, affected frames and half-open master frame ranges. Edges on or outside the canvas are excluded. Measurements precede occlusion by other layers.
 
+### HTML layers
+
+`slide` moves a still in a straight line at constant speed. An HTML layer renders a local page, transparent or opaque, at the canvas size. Multiple layers can use the same page.
+
+```json
+{"path":"pages/duck/index.html","at":0,"duration":2.4,"width":1,"x":0.5,"y":0.5,"props":{"label":"Hello"}}
+```
+
+Use a project-relative path under `pages/` and omit start. Cutlet runs installed Chromium or Chrome with a temporary profile. The page can load files from its own folder and subfolders. Network, symlinks, frames and workers are blocked. Libraries and fonts can be local files. No browser is needed for ordinary video edits.
+
+Before scripts run, `window.cutlet` contains width, height, fps, duration, props and the scene’s words with text, start and end in seconds relative to the layer. After fonts and images load, Cutlet awaits optional `window.seek(seconds)` at each frame, pauses CSS and Web Animations and sets their current time. Frame zero is 0 seconds, frame one is 1/30. Wall-clock timers and random values are not synchronized.
+
+`cutlet animate pages/duck/index.html` writes `out/animation.mov` with alpha. It uses the first matching kept layer or a three-second preview. Optional overrides are `--width`, `--height` and `--duration`. Render and preview share a cache keyed by folder contents, frame settings, page data and renderer versions. Evidence hashes the folder and approval copies it.
+
 ### Run a lane
 
 The binary pins wf in Cargo.lock. Use this project's binary, since a plain installation of wf does not include these programs. The factory targets edits/main. Keep origin for public code. Before importing private footage, run this once in a fresh clone to create a local Git remote and a separate project branch. Never push the project branch to GitHub.
@@ -164,7 +178,7 @@ cutlet tracker add --kind unit "Refine opening" --body "Tighten opening a. Keep 
 cutlet lane --name editor --once
 ```
 
-The editor follows SKILL.md. The gate restricts changes to edit.json, checks the plan, renders and measures, verifies the evidence, then requests an independent review using REVIEW.md. Fixes return to the editor for up to three total rounds. Missing evidence hands work back. Use `cutlet status` and `tracker show ID` on the same binary. After landing, run `git pull --ff-only edits main` on the clean project branch and rebuild to see the latest cut. The worker defaults to gpt-6.3-astra and accepts CUTLET_MODEL. Paid sessions require authenticated Codex and access to picture and audio inspection. Video tools may upload media. The local CLI and qc program require neither a model session nor a transcription service.
+The editor follows SKILL.md. The gate restricts changes to edit.json and pages/, checks the plan, renders and measures, verifies the evidence, then requests an independent review using REVIEW.md. Fixes return to the editor for up to three total rounds. Missing evidence hands work back. Use `cutlet status` and `tracker show ID` on the same binary. After landing, run `git pull --ff-only edits main` on the clean project branch and rebuild to see the latest cut. The worker defaults to gpt-6.3-astra and accepts CUTLET_MODEL. Paid sessions require authenticated Codex and access to picture and audio inspection. Video tools may upload media. The local CLI and qc program require neither a model session nor a transcription service.
 
 ### Screen privacy
 
