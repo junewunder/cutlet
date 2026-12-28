@@ -6,6 +6,7 @@ use std::{fs, path::Path};
 pub fn player(p: &Project) -> Result<()> {
     let duration = p.validate()?;
     fs::create_dir_all("out")?;
+    let tmp = tempfile::tempdir()?;
     let mut sources = serde_json::Map::new();
     let mut add =
         |name: &str, file: &str, source: &Path, track: usize, duration: f64| -> Result<()> {
@@ -15,7 +16,13 @@ pub fn player(p: &Project) -> Result<()> {
                 proxy.canonicalize().ok() != Some(source.canonicalize()?),
                 "choose a source outside out/"
             );
-            let sha = format!("{}:{}", fingerprint(source)?, track);
+            let color = crate::color::filter(source, tmp.path(), false)?;
+            let sha = format!(
+                "{}:{}:{}",
+                fingerprint(source)?,
+                track,
+                hash(include_str!("color.rs"))
+            );
             if !proxy.exists() || fs::read_to_string(&stamp).ok() != Some(sha.clone()) {
                 run(ff()
                     .arg("-i")
@@ -26,7 +33,7 @@ pub fn player(p: &Project) -> Result<()> {
                         "-map",
                         &audio_map(track)?,
                         "-vf",
-                        "scale='min(iw,960)':-2",
+                        &format!("{color}scale='min(iw,960)':-2"),
                         "-c:v",
                         "libx264",
                         "-preset",
@@ -40,6 +47,7 @@ pub fn player(p: &Project) -> Result<()> {
                         "-movflags",
                         "+faststart",
                     ])
+                    .args(crate::color::TAGS.into_iter().filter(|_| !color.is_empty()))
                     .arg(&proxy))?;
                 write(&stamp, sha)?;
             }

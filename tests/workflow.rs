@@ -970,3 +970,90 @@ fn check_finished_words_with_local_model() {
     s.fail(&["check-words"]);
     assert!(!s.path(".cutlet/words.json").exists());
 }
+
+fn assert_bt709(path: PathBuf) {
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_streams",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    let metadata: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    for key in ["color_space", "color_primaries", "color_transfer"] {
+        assert_eq!(metadata["streams"][0][key], "bt709", "{key}");
+    }
+}
+#[test]
+fn hdr_is_converted_for_camera_proxy_broll_and_layer() {
+    let s = Studio::new();
+    let mut p = screen_fixture(&s);
+    p["scenes"]["a"]["moves"] = json!([]);
+    p["scenes"]["a"]["broll"] = Value::Null;
+    p["scenes"]["a"]["end"] = json!(1);
+    for (name, trc) in [("hlg", "arib-std-b67"), ("pq", "smpte2084")] {
+        assert!(
+            Command::new("ffmpeg")
+                .current_dir(s.0.path())
+                .args([
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=0xaaaaaa:s=640x360:r=30:d=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=d=1",
+                    "-pix_fmt",
+                    "yuv420p10le",
+                    "-c:v",
+                    "libx264",
+                    "-vf",
+                    &format!(
+                        "setparams=color_primaries=bt2020:color_trc={trc}:colorspace=bt2020nc"
+                    ),
+                    "-color_primaries",
+                    "bt2020",
+                    "-colorspace",
+                    "bt2020nc",
+                    "-color_trc",
+                    trc,
+                    &format!("{name}.mp4")
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    p["source"] = json!("hlg.mp4");
+    s.save(&p);
+    s.build();
+    assert_bt709(s.path("out/main.mp4"));
+    let hlg = center(&s, "0.5");
+    assert!(hlg[0].abs_diff(170) > 8, "{hlg:?}");
+    s.run(&["player"]);
+    assert_bt709(s.path("out/source.mp4"));
+    p["source"] = json!("screen.mp4");
+    p["scenes"]["a"]["broll"] = json!({"path":"pq.mp4"});
+    s.save(&p);
+    s.build();
+    let pq = center(&s, "0.5");
+    assert!(
+        pq[0].abs_diff(170) > 8 && pq[0].abs_diff(hlg[0]) > 8,
+        "{pq:?} {hlg:?}"
+    );
+    assert_bt709(s.path("out/main.mp4"));
+    p["scenes"]["a"]["layers"] =
+        json!([{"path":"hlg.mp4","at":0,"duration":1,"x":0.5,"y":0.5,"width":0.5}]);
+    s.save(&p);
+    s.build();
+    assert!(center(&s, "0.5")[0].abs_diff(hlg[0]) < 5);
+}

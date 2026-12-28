@@ -53,10 +53,13 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
     let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
         .map_err(anyhow::Error::msg)?;
     let inputs = input_hashes(p)?;
+    let colors = crate::color::Plan::new(p)?;
     let base = key(json!([
+        colors.key,
         p.size,
         font_hash,
         hash(include_str!("encode.rs")),
+        hash(include_str!("color.rs")),
         hash(include_str!("screen.rs")),
         hash(include_str!("project.rs")),
         hash(include_str!("render.rs")),
@@ -130,7 +133,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
                     captions
                 ]));
                 let clip = dir.join(format!("{k}.mov"));
-                let made = cached(&clip, |dest| encode::scene(p, s, &font, dest))?;
+                let made = cached(&clip, |dest| encode::scene(p, s, &font, &colors, dest))?;
                 if made && clip.with_extension("frames").exists() {
                     fs::remove_file(clip.with_extension("frames"))?
                 }

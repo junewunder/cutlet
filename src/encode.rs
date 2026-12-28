@@ -62,7 +62,13 @@ fn card(path: &Path, font: &Font, [w, h]: [u32; 2], text: &str, caption: bool) -
     Ok(())
 }
 
-pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
+pub fn scene(
+    p: &Project,
+    s: &Scene,
+    font: &Font,
+    colors: &crate::color::Plan,
+    dest: &Path,
+) -> Result<()> {
     let mut cmd = ff();
     let tmp = tempfile::tempdir()?;
     let [w, h] = p.size;
@@ -91,9 +97,11 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
         let [x, y, width, height] = c.region;
         covers.push_str(&format!("drawbox=x=floor(iw*{x}):y=floor(ih*{y}):w=ceil(iw*{width})+1:h=ceil(ih*{height})+1:color=black:t=fill:enable='gte(t,{})*lt(t,{})',",c.at,c.until));
     }
+    let picture = s.broll.as_ref().map_or(source, |b| b.path.as_path());
+    let color = &colors.picture[picture];
     let framing = s.framing(p.size);
     let mut filters = vec![format!(
-        "[{index}:v]{timing}fps=30,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={frames},setpts=PTS-STARTPTS,{covers}{framing},setsar=1[v{index}]"
+        "[{index}:v]{timing}fps=30,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={frames},setpts=PTS-STARTPTS,{color}{covers}{framing},setsar=1[v{index}]"
     )];
     if let Some(art) = &s.art {
         cmd.arg("-i").arg(art);
@@ -113,7 +121,8 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
             "-i",
         ])
         .arg(&layer.path);
-        let mut chain = vec!["fps=30".to_string(), "format=rgba".to_string()];
+        let layer_color = &colors.layer[&layer.path];
+        let mut chain = vec!["fps=30".to_string(), format!("{layer_color}format=rgba")];
         if let Some([x, y, cw, ch]) = layer.crop {
             chain.push(format!("crop=iw*{cw}:ih*{ch}:iw*{x}:ih*{y}"))
         }
@@ -165,6 +174,11 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
     } else {
         "[voice]"
     };
+    if !colors.key.is_empty() {
+        filters.push(format!("[v{index}]{}[v{}]", crate::color::SET, index + 1));
+        index += 1;
+        cmd.args(crate::color::TAGS);
+    }
     run(cmd
         .args([
             "-filter_complex",

@@ -1,4 +1,5 @@
 mod cli;
+mod color;
 mod demo;
 mod dialogue;
 mod editing;

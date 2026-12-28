@@ -99,6 +99,8 @@ For English, try `cutlet transcribe --model medium.en --verbatim --output media/
 
 ### Direct a scene
 
+Cutlet converts tagged HLG and PQ inputs to BT.709 before framing and compositing, including proxies and new isolates. It uses zscale and tonemap on PATH or in /usr/bin/ffmpeg to build a colour table at 200 nits. The decoding FFmpeg needs lut3d. Untagged and SDR inputs bypass conversion. Existing cut-outs retain their original colours.
+
 The edit stores half-open source ranges in seconds. One A-roll recording can contain many takes. Each version lists unique scene IDs in playback order. Copy a version, replace the first ID and reuse the same body. Add as many versions as needed. The included question and direct cuts demonstrate this. A shared scene changes everywhere. Duplicate it with a new ID for a version-specific change.
 
 Every scene has start, end, keep, text, reason, intent, title, zoom and gain in dB. Text and intent guide the editor. Timed words drive burned captions. Set top-level captions to false to disable them. Set size to even dimensions and font to a fontconfig family. By default output is center-cropped, 30 fps H.264 with stereo AAC. Optional scene fields can be combined as below.

@@ -64,6 +64,8 @@ pub fn isolate(source: &Path, start: f64, end: f64, width: u32, output: &Path) -
     let tmp = tempfile::Builder::new()
         .suffix(".mov")
         .tempfile_in(parent)?;
+    let tables = tempfile::tempdir()?;
+    let color = crate::color::filter(source, tables.path(), false)?;
     let mut decoder = ff()
         .args(["-ss", &start.to_string(), "-i"])
         .arg(source)
@@ -72,7 +74,7 @@ pub fn isolate(source: &Path, start: f64, end: f64, width: u32, output: &Path) -
             &(end - start).to_string(),
             "-an",
             "-vf",
-            &format!("fps=30,scale={width}:{height}"),
+            &format!("fps=30,{color}scale={width}:{height}"),
             "-pix_fmt",
             "rgb24",
             "-f",
@@ -106,6 +108,11 @@ pub fn isolate(source: &Path, start: f64, end: f64, width: u32, output: &Path) -
             "-pix_fmt",
             "argb",
         ])
+        .args(
+            ["-vf", crate::color::SET, "-movflags", "+write_colr"]
+                .into_iter()
+                .filter(|_| !color.is_empty()),
+        )
         .arg(tmp.path())
         .stdin(matte.stdout.take().unwrap())
         .status()?;
