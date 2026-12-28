@@ -1067,3 +1067,62 @@ fn hdr_is_converted_for_camera_proxy_broll_and_layer() {
     s.build();
     assert!(center(&s, "0.5")[0].abs_diff(hlg[0]) < 5);
 }
+
+fn alpha_layer(s: &Studio) -> Value {
+    let mut p = screen_fixture(s);
+    assert!(
+        Command::new("ffmpeg")
+            .current_dir(s.0.path())
+            .args([
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=64x64:r=30:d=1,format=rgba,geq=r=255:g=0:b=0:a='255*between(X,16,47)'",
+                "-c:v",
+                "qtrle",
+                "-pix_fmt",
+                "argb",
+                "person.mov"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    p["scenes"]["a"]["moves"] = json!([]);
+    p["scenes"]["a"]["layers"] =
+        json!([{"path":"person.mov","at":0.2,"duration":0.5,"width":0.1,"x":0.5,"y":328./360.}]);
+    p
+}
+#[test]
+fn slices_use_visible_output_pixels_and_master_times() {
+    let s = Studio::new();
+    let mut p = alpha_layer(&s);
+    s.save(&p);
+    let report = s.build();
+    let v = &report["versions"]["main"];
+    let edges = v["slices"].as_array().unwrap();
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert_eq!(edges[0]["edge"], "top");
+    assert_eq!(edges[0]["frames"], 15);
+    assert_eq!(edges[0]["longest_px"], 32);
+    assert_eq!(edges[0]["frame_ranges"], json!([[6, 21]]));
+    assert!(v["info"].to_string().contains("longest slice 32 px"));
+    let l = &mut p["scenes"]["a"]["layers"][0];
+    l["crop"] = json!([0.5, 0, 0.5, 1]);
+    l["flip"] = json!(true);
+    l["width"] = json!(0.1);
+    l["y"] = json!(0.5);
+    l["x"] = json!(0.0);
+    s.save(&p);
+    let r = s.build();
+    let edges = r["versions"]["main"]["slices"].as_array().unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["edge"] == "right" && e["longest_px"] == 128),
+        "{edges:?}"
+    );
+    assert!(!edges.iter().any(|e| e["edge"] == "left"));
+}

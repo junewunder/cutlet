@@ -12,6 +12,7 @@ mod qc;
 mod render;
 mod repeats;
 mod screen;
+mod slices;
 mod ui;
 use std::process::ExitCode;
 use wf::{

@@ -62,6 +62,19 @@ fn card(path: &Path, font: &Font, [w, h]: [u32; 2], text: &str, caption: bool) -
     Ok(())
 }
 
+pub fn layer_geometry(l: &Layer, w: u32, color: &str) -> String {
+    let mut chain = vec!["fps=30".to_string(), format!("{color}format=rgba")];
+    if let Some([x, y, cw, ch]) = l.crop {
+        chain.push(format!("crop=iw*{cw}:ih*{ch}:iw*{x}:ih*{y}"))
+    }
+    if l.flip {
+        chain.push("hflip".into())
+    }
+    let width = (l.width * w as f64).round() as u32;
+    chain.push(format!("scale={width}:-1"));
+    chain.join(",")
+}
+
 pub fn scene(
     p: &Project,
     s: &Scene,
@@ -122,19 +135,8 @@ pub fn scene(
         ])
         .arg(&layer.path);
         let layer_color = &colors.layer[&layer.path];
-        let mut chain = vec!["fps=30".to_string(), format!("{layer_color}format=rgba")];
-        if let Some([x, y, cw, ch]) = layer.crop {
-            chain.push(format!("crop=iw*{cw}:ih*{ch}:iw*{x}:ih*{y}"))
-        }
-        if layer.flip {
-            chain.push("hflip".into())
-        }
-        let width = (layer.width * w as f64).round() as u32;
-        chain.push(format!(
-            "scale={width}:-1,setpts=PTS-STARTPTS+{}/TB",
-            layer.at
-        ));
-        filters.push(format!("[{index}:v]{}[layer{index}];[v{}][layer{index}]overlay=x='W*{}-w/2':y='H*{}-h/2':eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[v{index}]",chain.join(","),index-1,layer.x,layer.y,layer.at,layer.at+layer.duration));
+        let chain = layer_geometry(layer, w, layer_color);
+        filters.push(format!("[{index}:v]{chain},setpts=PTS-STARTPTS+{}/TB[layer{index}];[v{}][layer{index}]overlay=x='W*{}-w/2':y='H*{}-h/2':eof_action=pass:repeatlast=0:enable='gte(t,{})*lt(t,{})'[v{index}]",layer.at,index-1,layer.x,layer.y,layer.at,layer.at+layer.duration));
     }
     if let Some(slide) = &s.slide {
         index += 1;

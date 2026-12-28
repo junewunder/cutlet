@@ -75,6 +75,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         json!({"edit":fingerprint("edit.json")?,"inputs":inputs,"scenes":{},"versions":{}});
     let mut failed = false;
     let mut editor_flags = Vec::new();
+    let mut slices = std::collections::BTreeMap::new();
     for (name, order) in &p.versions {
         let active = order
             .iter()
@@ -136,6 +137,14 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
                 let made = cached(&clip, |dest| encode::scene(p, s, &font, &colors, dest))?;
                 if made && clip.with_extension("frames").exists() {
                     fs::remove_file(clip.with_extension("frames"))?
+                }
+                if !s.layers.is_empty() {
+                    let path = dir.join(format!("{k}-{}.json", hash(include_str!("slices.rs"))));
+                    cached(&path, |tmp| save(tmp, &crate::slices::measure(s, p.size)?))?;
+                    slices.insert(
+                        id.as_str(),
+                        serde_json::from_slice::<Vec<crate::slices::Slice>>(&fs::read(path)?)?,
+                    );
                 }
                 println!("{} {id}", if made { "render" } else { "reuse" });
                 report["scenes"][id] =
@@ -209,6 +218,13 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
             &mut joins,
             &mut repeats,
         )?;
+        v["slices"] = json!([]);
+        for row in &timeline {
+            let id = row["id"].as_str().unwrap();
+            if let Some(edges) = slices.get(id) {
+                crate::slices::append(&mut v, id, row["frame"].as_u64().unwrap() as usize, edges);
+            }
+        }
         editor_flags.extend(repeats);
         v["file"] = json!(local.canonicalize()?);
         v["master"] = json!(master);
