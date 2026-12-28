@@ -759,6 +759,16 @@ fn finished_mix_ducks_and_retargets_without_remaking_scenes() {
         assert!(v["true_peak"].as_str().unwrap().parse::<f64>().unwrap() <= peak);
     };
     check(&old, -14., -1.);
+    let v = &old["versions"]["main"];
+    assert!(v.get("warnings").is_none());
+    assert!(
+        v["info"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item.as_str().unwrap().contains("mono peak below"))
+    );
+    assert!(s.run(&["render"]).contains("main info:"));
     p["bed"] = json!({"path":"bed.wav","gain":-12});
     p["sound"] = json!({"lufs":-19,"true_peak":-3});
     s.save(&p);

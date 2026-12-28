@@ -213,9 +213,9 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         v["file"] = json!(local.canonicalize()?);
         v["master"] = json!(master);
         v["sha256"] = json!(fingerprint(&local)?);
-        for kind in ["errors", "warnings"] {
+        for kind in ["errors", "info"] {
             for msg in v[kind].as_array().unwrap() {
-                println!("{name}: {msg}");
+                println!("{name} {kind}: {}", msg.as_str().unwrap_or_default());
                 failed |= kind == "errors";
             }
         }

@@ -9,7 +9,8 @@
     lufs: string;
     true_peak: string;
     errors: string[];
-    warnings: string[];
+    info?: string[];
+    warnings?: string[];
     timeline: Beat[];
     joins: { at: number; offset: number; pair: string }[];
     sha256: string;
@@ -57,6 +58,7 @@
     let v = current();
     end = Infinity;
     video.src = select.value + ".mp4";
+    const info = v.info ?? v.warnings ?? [];
     $("#qc").textContent = [
       v.frames +
         " frames · " +
@@ -65,11 +67,11 @@
         v.true_peak +
         " dBTP · " +
         v.errors.length +
-        " failures · " +
-        v.warnings.length +
-        " flags",
+        " errors · " +
+        info.length +
+        " measurements",
       ...v.errors,
-      ...v.warnings,
+      ...info,
     ].join("\n");
     $("aside").replaceChildren();
     v.timeline.forEach((s, i) => {

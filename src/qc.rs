@@ -12,19 +12,19 @@ fn db(samples: &[f32]) -> f64 {
         samples.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / samples.len().max(1) as f64;
     10. * power.max(1e-14).log10()
 }
-fn consecutive(items: impl Iterator<Item = bool>, limit: usize) -> bool {
-    let mut length = 0;
-    for item in items {
-        if item {
-            length += 1;
-            if length >= limit {
-                return true;
-            }
-        } else {
-            length = 0
+fn spans(items: impl Iterator<Item = bool>, minimum: usize) -> Vec<(usize, usize)> {
+    let mut first = None;
+    let mut spans = Vec::new();
+    for (i, active) in items.chain([false]).enumerate() {
+        if active {
+            first.get_or_insert(i);
+        } else if let Some(start) = first.take()
+            && i - start >= minimum
+        {
+            spans.push((start, i));
         }
     }
-    false
+    spans
 }
 fn thumbnails(file: &Path) -> Result<Vec<u8>> {
     run(ff().arg("-i").arg(file).args([
@@ -80,7 +80,7 @@ pub fn inspect(
         .find(|v| v["codec_type"] == "audio")
         .context("no audio")?;
     let mut errors = Vec::<String>::new();
-    let mut warnings = Vec::<String>::new();
+    let mut measurements = Vec::<String>::new();
     if video["width"] != size[0]
         || video["height"] != size[1]
         || video["nb_frames"]
@@ -122,7 +122,7 @@ pub fn inspect(
         .iter()
         .map(|chunk| chunk.iter().map(|&x| x as usize).sum::<usize>() < 4800)
         .collect::<Vec<_>>();
-    if consecutive(black.iter().copied(), 6) {
+    if !spans(black.iter().copied(), 6).is_empty() {
         errors.push("black for >=200ms".into())
     }
     let delta = gray
@@ -138,16 +138,25 @@ pub fn inspect(
                 / 960.
         })
         .collect::<Vec<_>>();
-    if consecutive(delta.iter().map(|&x| x < 0.12), 45) {
-        warnings.push("possible freeze >=1.5s".into())
+    for (start, end) in spans(delta.iter().map(|&x| x < 0.12), 45) {
+        measurements.push(format!(
+            "{:.2}–{:.2}s: mean frame-to-frame luma change below 0.12 for {} frames",
+            start as f64 / 30.,
+            (end + 1) as f64 / 30.,
+            end - start + 1
+        ));
     }
-    for (i, _) in delta
+    for (i, pair) in delta
         .windows(2)
         .enumerate()
         .filter(|(_, v)| v[0] > 40. && v[1] > 40.)
-        .take(8)
     {
-        warnings.push(format!("possible flash at frame {}", i + 1))
+        measurements.push(format!(
+            "Frame {}: mean luma changes {:.1} in, {:.1} out (0–255)",
+            i + 1,
+            pair[0],
+            pair[1]
+        ));
     }
     let samples = audio(path, 1)?;
     crate::repeats::previews(&samples, repeats)?;
@@ -158,8 +167,12 @@ pub fn inspect(
     if samples.iter().filter(|x| x.abs() > 0.999).count() * 10000 > samples.len() {
         errors.push("repeated clipping".into())
     }
-    if consecutive(samples.iter().map(|x| x.abs() < 0.001), 32001) {
-        warnings.push("quiet interval >2s".into())
+    for (start, end) in spans(samples.iter().map(|x| x.abs() < 0.001), 32001) {
+        measurements.push(format!(
+            "{:.2}–{:.2}s: mono peak below −60 dBFS",
+            start as f64 / 16000.,
+            end as f64 / 16000.
+        ));
     }
     for j in joins.iter_mut() {
         let i = j["frame"].as_u64().unwrap() as usize;
@@ -169,16 +182,27 @@ pub fn inspect(
         j["left_db"] = json!(l);
         j["right_db"] = json!(r);
         j["visual_delta"] = json!(delta[i - 1]);
+        let cut = format!(
+            "{:.2}s {}",
+            i as f64 / 30.,
+            j["pair"].as_str().unwrap_or_default()
+        );
         if l.min(r) < -55. {
             j["quiet_edge"] = json!(true)
         } else if (l - r).abs() > 12. {
-            warnings.push(format!("{} level step {l:.1} → {r:.1} dBFS", j["pair"]))
+            measurements.push(format!("{cut}: 300 ms levels {l:.1} → {r:.1} dBFS"))
         }
         if black[i - 1] || black[i] {
-            warnings.push(format!("{} black edge", j["pair"]))
+            measurements.push(format!(
+                "{cut}: mean luma below 5 on {} adjacent frame(s)",
+                u8::from(black[i - 1]) + u8::from(black[i])
+            ))
         }
         if delta[i - 1] < 0.15 {
-            warnings.push(format!("{} visually repeated edge", j["pair"]))
+            measurements.push(format!(
+                "{cut}: mean luma change {:.3} (0–255)",
+                delta[i - 1]
+            ))
         }
     }
     let meter = loudness(path)?;
@@ -188,13 +212,13 @@ pub fn inspect(
         errors.push(format!("true peak {peak} dBTP"))
     }
     if (lufs.parse::<f64>()? - target.lufs).abs() > 1. {
-        warnings.push(format!(
+        measurements.push(format!(
             "program loudness {lufs} LUFS, target {}",
             target.lufs
         ))
     }
     Ok(
-        json!({"target":target,"errors":errors,"warnings":warnings,"lufs":lufs,"true_peak":peak,"frames":frames,"rms_db":level,"joins":joins,"timeline":timeline}),
+        json!({"target":target,"errors":errors,"info":measurements,"lufs":lufs,"true_peak":peak,"frames":frames,"rms_db":level,"joins":joins,"timeline":timeline}),
     )
 }
 
