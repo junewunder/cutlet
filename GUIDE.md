@@ -4,7 +4,7 @@ A local video editor and a Rust [wfactory](https://github.com/junewunder/wfactor
 
 ## Try the example
 
-The example uses generated diagrams and synthetic narration. Run these in the repository root. You need Git, current Rust, FFmpeg with libx264 and AAC, ffprobe and fontconfig. The demo generator also needs espeak-ng. The Rust factory uses wfactory's job runner, tested here on Linux with user systemd. Only the optional transcription and person isolation commands require uv and Python. The TypeScript players ship compiled in the Rust binary.
+The example uses generated diagrams and synthetic narration. Run these in the repository root. You need Git, current Rust, FFmpeg with libx264 and AAC, ffprobe and fontconfig. The demo generator also needs espeak-ng. The Rust factory uses wfactory's job runner, tested here on Linux with user systemd. Transcription, person isolation, privacy checks and the release workflow tests require uv and Python. The TypeScript players ship compiled in the Rust binary.
 
 ```sh
 cargo build --locked
@@ -158,6 +158,15 @@ cutlet lane --name editor --once
 
 The editor follows SKILL.md. The gate restricts changes to edit.json, checks the plan, renders and measures, verifies the evidence, then requests an independent review using REVIEW.md. Fixes return to the editor for up to three total rounds. Missing evidence hands work back. Use `cutlet status` and `tracker show ID` on the same binary. After landing, run `git pull --ff-only edits main` on the clean project branch and rebuild to see the latest cut. The worker defaults to gpt-6.3-astra and accepts CUTLET_MODEL. Paid sessions require authenticated Codex and access to picture and audio inspection. Video tools may upload media. The local CLI and qc program require neither a model session nor a transcription service.
 
+
+### Screen privacy
+
+On a scene add `"redact":[{"at":0.4,"until":1.8,"box":[0.1,0.2,0.3,0.08]}]`. Opaque covers use scene playback seconds (end exclusive) and normalized coordinates of the original camera or B-roll picture. They precede zoom and overlays. Allow margins, adjust times after trimming and use successive boxes for moving content. Remove private text added by captions or overlays at its source.
+
+After render run `cutlet privacy`. The local uv worker downloads RapidOCR dependencies on first use. Video and recognized text stay local. It scans the decoded masters every half second and on the last frame. Check `.cutlet/privacy.json` for categories, frame numbers and normalized **output** boxes. Map these back through framing before covering. Inspect manually for brief, tiny, moving or split text, unfamiliar account names, avatars and false positives. Never copy a secret into a reason, note or log.
+
+Cover findings, render and scan again. Only with explicit user consent record an exception using `cutlet privacy --allow main/0 --user-approved --reason "Public support address requested by owner"`. This records an attestation, without authenticating the operator. A new scan replaces exceptions. Release requires complete checks of the exact master bytes and a reason for each exception.
+
 ### Checks and approval
 
 Set scene gain for relative dialogue balance and bed gain for gaps. The dialogue track (including cues) ducks the bed with a 750 ms release. Cutlet measures the complete mix, applies program gain and peak limiting, then checks decoded AAC. Override the defaults with top-level `"sound":{"lufs":-14,"true_peak":-1}`. More than 1 LU from target warns. Exceeding the peak ceiling fails. Very short clips can lack an integrated reading.
@@ -166,14 +175,14 @@ Set scene gain for relative dialogue balance and bed gain for gaps. The dialogue
 - Scene keys cover source bytes, render settings, captions, assets, engine, font and FFmpeg build. A shared cache in the Git common directory keeps PCM intermediates, masters and short join clips. Rebuilds recheck cached bytes. Use --restart for operator checks after an ignored asset changes because wf also caches by checkout.
 - Focus renders one scene with its immediate neighbors under out/focus/ID, without the global bed. Full builds remux video, encode audio and decode the masters. They compare every scene's ordered 40×24 luma frames against its rendered intermediate. This catches misplaced scenes but cannot prove pixel identity. Wrong dimensions, counts, audio drift above 50 ms, sustained black, near-silent programs and repeated clipped samples fail.
 - The report lists LUFS, true peak, RMS, freezes, possible flashes, quiet intervals, visual differences and level changes at cuts. These are editorial signals. Each join links to a clip with up to 1.25 seconds on either side. Low-resolution checks and downmixed audio can miss defects.
-- Run `cutlet release` after screening. It intentionally stops and prints a command containing the current approval token. A human can run that command to snapshot the masters, report and edit under out/approved. The token binds the edit and master bytes. It prevents stale approvals and provides no authentication. No command publishes a video.
+- Run `cutlet release` after screening and privacy checks. It intentionally stops and prints a command containing the current approval token. A human can run that command to snapshot the masters, report and edit under out/approved. The token binds the edit and master bytes. It prevents stale approvals and provides no authentication. No command publishes a video.
 
 The example tests use real encodes in a temporary repo. The source and output folders are ignored by Git. Back up approved deliverables separately. Long recordings need disk for intermediates and RAM for decoded audio and low-resolution analysis. The cache is local and has no automatic eviction.
 
 
 ## Development
 
-All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. The two optional Python workers run Whisper and temporal video matting.
+All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. Local Python workers handle Whisper, OCR, screen sync and temporal video matting.
 
 Run `cutlet check` after a render to verify the input, master and join hashes without rewriting the files. The model reviewer can use `cutlet evidence` from another worktree sharing the same Git directory. Both commands require a successful render for the current edit. The `review` command prepares the browser screening and reuses cached renders. It starts no paid session.
 

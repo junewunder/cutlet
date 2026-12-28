@@ -56,7 +56,16 @@ pub struct Layer {
     pub crop: Option<[f64; 4]>,
 }
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Cover {
+    pub at: f64,
+    pub until: f64,
+    #[serde(rename = "box")]
+    pub region: [f64; 4],
+}
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Scene {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redact: Vec<Cover>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub take: Option<String>,
     pub start: f64,
@@ -265,6 +274,15 @@ impl Project {
                 "{id} invalid gain or zoom"
             );
             s.validate_motion(id)?;
+            for c in &s.redact {
+                ensure!(
+                    c.at >= 0.
+                        && c.at < c.until
+                        && c.until <= s.end - s.start + 0.017
+                        && crate::screen::valid_box(c.region),
+                    "{id}: invalid redaction"
+                );
+            }
             if let Some(b) = &s.broll {
                 let speed = b.speed.unwrap_or(1.);
                 ensure!((0.25..=16.).contains(&speed), "{id}: invalid B-roll speed");
@@ -498,6 +516,7 @@ pub fn rough(
                     zoom: 1.,
                     target: None,
                     moves: vec![],
+                    redact: vec![],
                     title: String::new(),
                     intent: if text.is_empty() {
                         reason.into()

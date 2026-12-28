@@ -8,6 +8,8 @@ Check the original and reshoot transcripts, including discarded tails, for spoke
 
 Use the internal .cutlet/repeats.json audit while checking dialogue. Listen for retries omitted by transcription, particularly across joins. Check whether removing a first attempt would lose emphasis, context, a breath or the start of the next word. Verify exceptions by ear. Return any needed trims directly to the editing agent. Keep repeat flags and decisions out of viewer notes and operator handoffs.
 
+Check local privacy evidence against each master hash. Watch cover edges through every move and cut. Look for brief exposures between samples. Report only times and categories. Require explicit user approval with a reason for exceptions.
+
 Assess whether the intended point lands, graphics and captions remain readable, speech matches captions, framing preserves the subject, gestures and eyelines make sense, and timing leaves room to understand. Listen for clipped syllables, double words, pops, room-tone changes and cues masking speech. Listen for the bed recovering smoothly in gaps and verify decoded levels against the target. Compare alternate hooks against the same first body sentence. Look for omitted or repeated ideas across the full cut.
 
 Give the version, scene IDs, master timestamp, observable evidence, and smallest actionable fix for each defect. Return a fix request for specific issues or another approach if the structure fails. Hand back a missing modality, unavailable playback, ambiguous brief or genuine taste decision without passing it. A pass requires actual picture and sound review. State the scope sampled. Never infer a pass from numerical checks alone.

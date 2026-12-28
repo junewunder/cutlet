@@ -122,6 +122,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
                     s.zoom,
                     s.target,
                     s.moves,
+                    s.redact,
                     s.title,
                     s.broll,
                     s.sfx,
@@ -277,7 +278,9 @@ pub fn evidence() -> Result<Value> {
 pub fn release(p: &Project, approval: Option<&str>) -> Result<()> {
     let report = build(p, None)?;
     let versions = report["versions"].as_object().unwrap();
+    let privacy = crate::privacy::cleared(&report)?;
     let digest = key(json!([
+        privacy,
         report["edit"],
         versions.values().map(|v| &v["sha256"]).collect::<Vec<_>>()
     ]));
@@ -293,6 +296,7 @@ pub fn release(p: &Project, approval: Option<&str>) -> Result<()> {
         fs::copy(v["master"].as_str().unwrap(), &dest)?;
         ensure!(v["sha256"] == fingerprint(dest)?, "master changed")
     }
+    save(folder.join("privacy.json"), &privacy)?;
     save(folder.join("report.json"), &report)?;
     fs::copy("edit.json", folder.join("edit.json"))?;
     println!("{}", folder.canonicalize()?.display());

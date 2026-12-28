@@ -140,6 +140,11 @@ fn wrong_order() {
 #[test]
 fn release() {
     let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["b"]});
+    s.save(&p);
+    assert!(s.fail(&["release"]).contains("cutlet privacy"));
+    s.run(&["privacy"]);
     let log = s.fail(&["release"]);
     let code = log
         .split("cutlet release ")
@@ -152,7 +157,7 @@ fn release() {
     let mut p = s.json("edit.json");
     p["scenes"]["b"]["gain"] = json!(-5);
     s.save(&p);
-    assert!(s.fail(&["release", code]).contains("Review the masters"));
+    assert!(s.fail(&["release", code]).contains("rerun cutlet privacy"));
 }
 #[test]
 fn bad_edit() {
@@ -842,4 +847,69 @@ fn screen_activity_and_motion() {
     p["scenes"]["a"]["speed"] = json!(2);
     s.save(&p);
     assert!(s.fail(&["plan"]).contains("only inside broll"));
+}
+
+#[test]
+fn timed_covers_follow_retimed_zoom_and_camera() {
+    let s = Studio::new();
+    let mut p = screen_fixture(&s);
+    p["scenes"]["a"]["redact"] = json!([{"at":0.8,"until":1.3,"box":[0.68,0.35,0.15,0.3]}]);
+    s.save(&p);
+    s.build();
+    assert!(center(&s, "1.1").iter().all(|v| *v < 10));
+    assert!(center(&s, "1.4")[0] > 200);
+    p["source"] = json!("screen.mp4");
+    p["scenes"]["a"]["broll"] = Value::Null;
+    p["scenes"]["a"]["redact"][0]["until"] = json!(1.6);
+    s.save(&p);
+    s.build();
+    assert!(center(&s, "1.4").iter().all(|v| *v < 10));
+    assert!(center(&s, "1.7")[0] > 200);
+}
+
+#[test]
+fn privacy_checks_master_masks_and_fails_closed() {
+    let s = Studio::new();
+    let mut p = screen_fixture(&s);
+    // Make a synthetic screen clip with legible contact text.
+    let fake = "demo@example.org";
+    p["scenes"]["a"]["title"] = json!(fake);
+    p["scenes"]["a"]["end"] = json!(0.5);
+    p["scenes"]["a"]["moves"] = json!([]);
+    s.save(&p);
+    s.build();
+    fs::copy(s.path("out/main.mp4"), s.path("contact.mp4")).unwrap();
+    p["scenes"]["a"]["title"] = json!("");
+    p["scenes"]["a"]["broll"] = json!({"path":"contact.mp4"});
+    s.save(&p);
+    s.build();
+    let log = s.run(&["privacy"]);
+    assert!(log.contains("email") && !log.contains(fake), "{log}");
+    let audit = s.json(".cutlet/privacy.json");
+    assert!(!audit.to_string().contains(fake));
+    assert!(s.fail(&["release"]).contains("unresolved privacy"));
+    s.fail(&["privacy", "--allow", "main/0", "--reason", "sample"]);
+    s.fail(&["privacy", "--allow", "main/0", "--user-approved"]);
+    for i in 0..audit["versions"]["main"]["scan"]["findings"]
+        .as_array()
+        .unwrap()
+        .len()
+    {
+        s.run(&[
+            "privacy",
+            "--allow",
+            &format!("main/{i}"),
+            "--reason",
+            "fictional contact",
+            "--user-approved",
+        ]);
+    }
+    assert!(s.fail(&["release"]).contains("Review the masters"));
+    fs::write(s.path("out/main.mp4"), "bad").unwrap();
+    s.fail(&["privacy"]);
+    assert!(s.fail(&["release"]).contains("run cutlet privacy"));
+    p["scenes"]["a"]["redact"] = json!([{"at":0,"until":0.5,"box":[0.1,0.02,0.8,0.27]}]);
+    s.save(&p);
+    s.build();
+    assert!(s.run(&["privacy"]).contains("0 masked findings"));
 }

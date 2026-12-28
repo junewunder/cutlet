@@ -4,6 +4,7 @@ mod editing;
 mod encode;
 mod isolate;
 mod media;
+mod privacy;
 mod project;
 mod qc;
 mod render;

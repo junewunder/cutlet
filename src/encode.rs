@@ -85,9 +85,15 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
     } else {
         format!("settb=AVTB,setpts=(PTS-STARTPTS)/{speed},")
     };
+    // Scene time after retiming, original picture coordinates before framing.
+    let mut covers = String::new();
+    for c in &s.redact {
+        let [x, y, width, height] = c.region;
+        covers.push_str(&format!("drawbox=x=floor(iw*{x}):y=floor(ih*{y}):w=ceil(iw*{width})+1:h=ceil(ih*{height})+1:color=black:t=fill:enable='gte(t,{})*lt(t,{})',",c.at,c.until));
+    }
     let framing = s.framing(p.size);
     let mut filters = vec![format!(
-        "[{index}:v]{timing}fps=30,{framing},setsar=1,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={frames},setpts=PTS-STARTPTS[v{index}]"
+        "[{index}:v]{timing}fps=30,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={frames},setpts=PTS-STARTPTS,{covers}{framing},setsar=1[v{index}]"
     )];
     if let Some(art) = &s.art {
         cmd.arg("-i").arg(art);

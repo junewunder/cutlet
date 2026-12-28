@@ -29,6 +29,13 @@ pub fn register(mut factory: Factory) -> Factory {
         }
     }
     add!(
+        "privacy",
+        "Scan rendered masters locally or record explicit user consent",
+        Arg::new("allow").long("allow"),
+        Arg::new("reason").long("reason"),
+        flag("user-approved")
+    );
+    add!(
         "activity",
         "Index screen changes and waits",
         Arg::new("source").required(true)
@@ -137,6 +144,13 @@ pub fn register(mut factory: Factory) -> Factory {
 
 fn execute(action: &str, m: &ArgMatches) -> Result<()> {
     match action {
+        "privacy" => {
+            return crate::privacy::run_check(
+                value(m, "allow"),
+                value(m, "reason"),
+                m.get_flag("user-approved"),
+            );
+        }
         "activity" => return crate::screen::index(Path::new(value(m, "source").unwrap())),
         "demo" => return demo::generate(),
         "evidence" | "check" => {
