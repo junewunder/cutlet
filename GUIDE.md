@@ -156,6 +156,8 @@ The editor follows SKILL.md. The gate restricts changes to edit.json, checks the
 
 ### Checks and approval
 
+Set scene gain for relative dialogue balance and bed gain for gaps. The dialogue track (including cues) ducks the bed with a 750 ms release. Cutlet measures the complete mix, applies program gain and peak limiting, then checks decoded AAC. Override the defaults with top-level `"sound":{"lufs":-14,"true_peak":-1}`. More than 1 LU from target warns. Exceeding the peak ceiling fails. Very short clips can lack an integrated reading.
+
 - Plan checks ranges, dimensions, IDs, files, gain and zoom, and rejects boundaries more than 45 ms inside a timed word.
 - Scene keys cover source bytes, render settings, captions, assets, engine, font and FFmpeg build. A shared cache in the Git common directory keeps PCM intermediates, masters and short join clips. Rebuilds recheck cached bytes. Use --restart for operator checks after an ignored asset changes because wf also caches by checkout.
 - Focus renders one scene with its immediate neighbors under out/focus/ID, without the global bed. Full builds remux video, encode audio and decode the masters. They compare every scene's ordered 40×24 luma frames against its rendered intermediate. This catches misplaced scenes but cannot prove pixel identity. Wrong dimensions, counts, audio drift above 50 ms, sustained black, near-silent programs and repeated clipped samples fail.

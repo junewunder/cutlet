@@ -111,7 +111,7 @@ fn incremental() {
     );
     let joins = |r: &Value| r["versions"]["question"]["joins"].clone();
     assert_ne!(joins(&old)[0]["clip"], joins(&new)[0]["clip"]);
-    assert_eq!(joins(&old)[1]["clip"], joins(&new)[1]["clip"]);
+    assert_ne!(joins(&old)[1]["clip"], joins(&new)[1]["clip"]);
     fs::write(new["scenes"]["body"]["clip"].as_str().unwrap(), "corrupt").unwrap();
     assert!(s.run(&["render"]).contains("render body"));
     s.run(&["focus", "a"]);
@@ -703,4 +703,82 @@ fn repeat_decisions_stay_with_the_editor() {
     p["words"] = json!([]);
     s.save(&p);
     s.fail(&["repeats", "--strict"]);
+}
+
+#[test]
+fn finished_mix_ducks_and_retargets_without_remaking_scenes() {
+    let s = Studio::new();
+    assert!(
+        Command::new("ffmpeg")
+            .current_dir(s.0.path())
+            .args([
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=blue:s=640x360:r=30:d=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=400:d=4,volume=enable='gt(t,1.5)':volume=0",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=1000:d=1",
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:a",
+                "pcm_s16le",
+                "voice.mov",
+                "-map",
+                "2:a",
+                "bed.wav"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut p = s.json("edit.json");
+    p["words"] = json!([]);
+    p["source"] = json!("voice.mov");
+    p["versions"] = json!({"main":["a"]});
+    p["scenes"] = json!({"a":{"start":0,"end":4,"zoom":1,"keep":true,"gain":0,"title":"","text":"","intent":"","reason":""}});
+    s.save(&p);
+    let old = s.build();
+    let check = |r: &Value, lufs: f64, peak: f64| {
+        let v = &r["versions"]["main"];
+        assert!((v["lufs"].as_str().unwrap().parse::<f64>().unwrap() - lufs).abs() < 1.);
+        assert!(v["true_peak"].as_str().unwrap().parse::<f64>().unwrap() <= peak);
+    };
+    check(&old, -14., -1.);
+    p["bed"] = json!({"path":"bed.wav","gain":-12});
+    p["sound"] = json!({"lufs":-19,"true_peak":-3});
+    s.save(&p);
+    let new = s.build();
+    check(&new, -19., -3.);
+    assert_eq!(old["scenes"], new["scenes"]);
+    let data = Command::new("ffmpeg")
+        .arg("-i")
+        .arg(s.path("out/main.mp4"))
+        .args(["-vn", "-ar", "8000", "-ac", "1", "-f", "f32le", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    let tone = |start: usize| {
+        let mut re = 0.;
+        let mut im = 0.;
+        for (i, b) in data.as_chunks::<4>().0[start..start + 3200]
+            .iter()
+            .enumerate()
+        {
+            let (sin, cos) = (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+            re += cos * f32::from_le_bytes(*b) as f64;
+            im += sin * f32::from_le_bytes(*b) as f64;
+        }
+        re.hypot(im)
+    };
+    assert!(tone(26000) > tone(6400) * 2.);
 }

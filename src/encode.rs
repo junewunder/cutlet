@@ -163,7 +163,7 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
             "-ac",
             "2",
             "-c:a",
-            "pcm_s16le",
+            "pcm_f32le",
             "-c:v",
             "libx264",
             "-preset",
@@ -177,7 +177,13 @@ pub fn scene(p: &Project, s: &Scene, font: &Font, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn assemble(clips: &[PathBuf], bed: Option<&Asset>, dest: &Path) -> Result<()> {
+pub fn assemble(
+    clips: &[PathBuf],
+    bed: Option<&Asset>,
+    target: Sound,
+    frames: usize,
+    dest: &Path,
+) -> Result<()> {
     let list = dest.with_extension("txt");
     fs::write(
         &list,
@@ -186,22 +192,48 @@ pub fn assemble(clips: &[PathBuf], bed: Option<&Asset>, dest: &Path) -> Result<(
             .map(|c| format!("file '{}'\n", c.to_string_lossy().replace('\'', "'\\''")))
             .collect::<String>(),
     )?;
+    // Keep the unbounded mix in float until the program gain and limiter.
+    let mix = dest.with_extension("wav");
     let mut cmd = ff();
-    cmd.args(["-f", "concat", "-safe", "0", "-i"]).arg(list);
+    cmd.args(["-f", "concat", "-safe", "0", "-i"]).arg(&list);
     if let Some(b) = bed {
-        cmd.args(["-stream_loop","-1","-i"]).arg(&b.path).args(["-filter_complex",&format!("[1:a]volume={}dB[bed];[0:a][bed]amix=duration=first:normalize=0,alimiter=limit=0.94:latency=1[m]",b.gain),"-map","0:v","-map","[m]"]);
+        cmd.args(["-stream_loop","-1","-t",&(frames as f64/30.).to_string(),"-i"]).arg(&b.path)
+            .args(["-filter_complex",&format!(
+                "[0:a]asplit[voice][key];[1:a]aresample=48000,volume={}dB[bed];[bed][key]sidechaincompress=threshold=0.02:ratio=4:attack=35:release=750:detection=rms[duck];[voice][duck]amix=duration=first:normalize=0[m]",b.gain),"-map","[m]"]);
     }
     run(cmd
-        .args([
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(dest))?;
+        .args(["-vn", "-c:a", "pcm_f32le", "-rf64", "auto"])
+        .arg(&mix))?;
+    let measure = |file: &Path| -> Result<(f64, f64)> {
+        let meter = crate::qc::loudness(file)?;
+        Ok((
+            meter["input_i"].as_str().unwrap_or("-inf").parse()?,
+            meter["input_tp"].as_str().unwrap_or("-inf").parse()?,
+        ))
+    };
+    let (level, _) = measure(&mix)?;
+    let mut gain = if level.is_finite() {
+        target.lufs - level
+    } else {
+        0.
+    };
+    let mut ceiling = target.true_peak - 0.7;
+    // AAC can overshoot. Always retry from PCM, never cascade lossy encodes.
+    for _ in 0..4 {
+        let limit = 10f64.powf(ceiling / 20.).max(0.0625);
+        run(ff().args(["-f","concat","-safe","0","-i"]).arg(&list)
+            .arg("-i").arg(&mix).args(["-map","0:v","-map","1:a","-af",
+            &format!("volume={gain}dB,aresample=192000,alimiter=limit={limit}:level=0:latency=1:release=100,aresample=48000"),
+            "-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart"]).arg(dest))?;
+        let (actual, peak) = measure(dest)?;
+        if peak > target.true_peak {
+            ceiling -= peak - target.true_peak + 0.4;
+        } else if !actual.is_finite() || (actual - target.lufs).abs() < 0.5 {
+            break;
+        }
+        if actual.is_finite() {
+            gain += (target.lufs - actual).clamp(-3., 3.);
+        }
+    }
     Ok(())
 }

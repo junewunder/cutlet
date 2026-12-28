@@ -146,9 +146,11 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
             timeline.push(json!({"id":id,"at":at,"duration":s.frames()as f64/30.,"frame":total,"frames":s.frames()}));
             total += s.frames();
         }
-        let k = key(json!([clips, mix]));
+        let k = key(json!([clips, mix, p.sound()?]));
         let master = dir.join(format!("{k}.mp4"));
-        cached(&master, |dest| encode::assemble(&clips, bed, dest))?;
+        cached(&master, |dest| {
+            encode::assemble(&clips, bed, p.sound()?, total, dest)
+        })?;
         let local = output.join(format!("{name}.mp4"));
         ensure!(
             local.canonicalize().ok().is_none_or(|path| !inputs
@@ -163,7 +165,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
             let cut = j["at"].as_f64().unwrap();
             let offset = timeline[i]["duration"].as_f64().unwrap().min(1.25);
             let len = offset + timeline[i + 1]["duration"].as_f64().unwrap().min(1.25);
-            let pair = key(json!([clips[i], clips[i + 1], mix, bed.map(|_| cut)]));
+            let pair = key(json!([k, cut]));
             let window = dir.join(format!("join-{pair}.mp4"));
             cached(&window, |dest| {
                 run(ff()
@@ -193,7 +195,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         };
         let mut v = qc::inspect(
             &local,
-            p.size,
+            p,
             total,
             &clips,
             &timeline,

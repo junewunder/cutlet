@@ -124,7 +124,35 @@ pub fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sound {
+    pub lufs: f64,
+    pub true_peak: f64,
+}
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            lufs: -14.,
+            true_peak: -1.,
+        }
+    }
+}
 impl Project {
+    pub fn sound(&self) -> Result<Sound> {
+        let target: Sound = self
+            .extra
+            .get("sound")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        ensure!(
+            (-36.0..=-9.).contains(&target.lufs) && (-9.0..=0.).contains(&target.true_peak),
+            "invalid sound target"
+        );
+        Ok(target)
+    }
     pub fn load() -> Result<Self> {
         let mut p: Self =
             serde_json::from_slice(&fs::read("edit.json").context("run cutlet init first")?)?;
@@ -162,6 +190,7 @@ impl Project {
         }
     }
     pub fn validate(&self) -> Result<f64> {
+        self.sound()?;
         ensure!(
             self.size
                 .iter()

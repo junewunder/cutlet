@@ -36,7 +36,7 @@ fn thumbnails(file: &Path) -> Result<Vec<u8>> {
         "-",
     ]))
 }
-fn loudness(file: &Path) -> Result<Value> {
+pub fn loudness(file: &Path) -> Result<Value> {
     let o = Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-i"])
         .arg(file)
@@ -60,13 +60,15 @@ fn loudness(file: &Path) -> Result<Value> {
 
 pub fn inspect(
     path: &Path,
-    size: [u32; 2],
+    project: &crate::project::Project,
     frames: usize,
     clips: &[PathBuf],
     timeline: &[Value],
     joins: &mut [Value],
     repeats: &mut [crate::repeats::Finding],
 ) -> Result<Value> {
+    let size = project.size;
+    let target = project.sound()?;
     let info = probe(path)?;
     let streams = info["streams"].as_array().context("missing streams")?;
     let video = streams
@@ -182,14 +184,17 @@ pub fn inspect(
     let meter = loudness(path)?;
     let peak = meter["input_tp"].as_str().context("missing peak")?;
     let lufs = meter["input_i"].as_str().context("missing LUFS")?;
-    if peak.parse::<f64>()? > -0.5 {
-        warnings.push(format!("true peak {peak} dBTP"))
+    if peak.parse::<f64>()? > target.true_peak {
+        errors.push(format!("true peak {peak} dBTP"))
     }
-    if !(-24.0..=-12.).contains(&lufs.parse::<f64>()?) {
-        warnings.push(format!("program loudness {lufs} LUFS"))
+    if (lufs.parse::<f64>()? - target.lufs).abs() > 1. {
+        warnings.push(format!(
+            "program loudness {lufs} LUFS, target {}",
+            target.lufs
+        ))
     }
     Ok(
-        json!({"errors":errors,"warnings":warnings,"lufs":lufs,"true_peak":peak,"frames":frames,"rms_db":level,"joins":joins,"timeline":timeline}),
+        json!({"target":target,"errors":errors,"warnings":warnings,"lufs":lufs,"true_peak":peak,"frames":frames,"rms_db":level,"joins":joins,"timeline":timeline}),
     )
 }
 
