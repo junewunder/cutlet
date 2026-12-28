@@ -4,6 +4,7 @@
 # ///
 import argparse
 import json
+import os
 import unicodedata
 from difflib import SequenceMatcher
 
@@ -54,7 +55,7 @@ def compare(expected, heard):
 
 
 def main():
-    from faster_whisper import WhisperModel
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
 
     parser = argparse.ArgumentParser(description="Transcribe locally with word timings")
     parser.add_argument("source")
@@ -63,9 +64,15 @@ def main():
     parser.add_argument("--verbatim", action="store_true")
     parser.add_argument("--expected")
     args = parser.parse_args()
-    model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=4)
-    segments, _ = model.transcribe(args.source, word_timestamps=True, vad_filter=True,
-                                   initial_prompt=PROMPT if args.verbatim else None)
+    model = WhisperModel(args.model, device="cpu", compute_type="int8",
+                         cpu_threads=min(12, max(4, (os.cpu_count() or 8) // 2)))
+    options = dict(word_timestamps=True, vad_filter=True)
+    if args.verbatim or args.expected:
+        # Batching is about twice as fast but drops the odd word, so audits go in order.
+        segments, _ = model.transcribe(args.source, initial_prompt=PROMPT if args.verbatim else None,
+                                       **options)
+    else:
+        segments, _ = BatchedInferencePipeline(model).transcribe(args.source, batch_size=8, **options)
     if args.expected:
         with open(args.expected) as f:
             expected = json.load(f)

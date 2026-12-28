@@ -1,5 +1,6 @@
 mod browser;
 mod cli;
+mod clips;
 mod color;
 mod demo;
 mod dialogue;
@@ -23,6 +24,9 @@ use wf::{
 };
 
 fn main() -> ExitCode {
+    if cli::video_help() {
+        return ExitCode::SUCCESS;
+    }
     let model = std::env::var("CUTLET_MODEL").unwrap_or_else(|_| "gpt-6.3-astra".into());
     cli::register(Factory::new("cutlet"))
         .built_from("Cargo.toml", env!("CARGO_BIN_NAME"))

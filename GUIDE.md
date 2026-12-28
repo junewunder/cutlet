@@ -39,7 +39,7 @@ cutlet review
 
 For OBS recordings with a reference mix, mic and desktop in that order, use `cutlet init media/take.mkv --audio-track 2` to edit the mic alone. Track numbers count audio streams in file order starting at 1, regardless of default flags or missing OBS tracks. Use `ffprobe -hide_banner media/take.mkv` to check the order. Omit the option for the first track. The project’s `audio_track` controls rough cuts, markers, transcription, preview and rendering. Use the mix if you need desktop sound in the export. Changing tracks does not regenerate existing words or cuts.
 
-Transcription runs faster-whisper locally on CPU and may download model weights once. An AssemblyAI JSON response with top-level words in milliseconds also works. Skip transcribe and rough for silence-only cuts and omit --vertical for landscape. Use --words with init to import an existing transcript. The rough command writes out/rough.json. Adding --apply backs up the current edit to out/before-rough.json and replaces the timeline, including any manual edits. The initial edit marks pauses of at least 650 ms with handles, protects timed speech and skips earlier repeated phrases of four or more words when a later take starts with the same phrase. These are heuristics. Restore intentional repetition in the player. The transcript and local paths live in the edit file. Keep the Git repository private.
+Transcription runs faster-whisper locally on CPU and may download model weights once. Ordinary runs decode in batches, which is about twice as fast and can drop an occasional word. `--verbatim` decodes in order. An AssemblyAI JSON response with top-level words in milliseconds also works. Skip transcribe and rough for silence-only cuts and omit --vertical for landscape. Use --words with init to import an existing transcript. The rough command writes out/rough.json. Adding --apply backs up the current edit to out/before-rough.json and replaces the timeline, including any manual edits. The initial edit marks pauses of at least 650 ms with handles, trims each one to the space between timed words, and skips earlier repeated phrases of four or more words when a later take starts with the same phrase. These are heuristics. Restore intentional repetition in the player. The transcript and local paths live in the edit file. Keep the Git repository private.
 
 ### Record camera and desktop together
 
@@ -67,9 +67,22 @@ Split at visual changes. For a scene starting at 12.4 seconds, set `"broll": {"p
 
 Set `"speed":3` inside broll to consume three source seconds per scene second (0.25–16×). Split at speed changes and update each start. Narration always runs at normal speed. On the scene, set `"zoom":1,"target":[0.5,0.5],"moves":[{"at":1.2,"zoom":1.6,"target":[0.2,0.3,0.1,0.2]}]`. Camera or B-roll eases between keyframes in scene seconds, then holds. Repeat a keyframe to delay a move. Target is a normalized source point or an event box [left, top, width, height]. The crop centers on it where possible. Zoom ranges from 1 to 6.
 
+### Pull out clips and stills
+
+For a take that should become short moments instead of an edit, cut straight from the recordings. Set top-level `"screen": "media/screen-TAKE.mp4"` to the file made by `sync_screen.py`, or pass it with `--screen`. It must be on the camera clock.
+
+```sh
+cutlet clip eight-prs 175.7 188.8 --still 180
+cutlet still org-chart 448 --only screen
+```
+
+Times are recording seconds, as in the transcript. This writes `out/clips/eight-prs.camera.mp4` and `eight-prs.screen.mp4` with the same frame count and microphone audio, so they line up from the first frame, plus PNGs in `out/stills/`. Pictures keep their source size at 30 fps and audio gets the project's loudness target. Without a screen file you get the camera alone. `--only camera` or `--only screen` picks one, and `--take NAME` uses another recording, which needs its own `--screen`. Repeating a name replaces its files. A note appears when a boundary cuts through a timed word.
+
+`cutlet privacy` scans rendered masters only. Look through screen clips and stills yourself before posting them.
+
 ### Spoken directions and reshoots
 
-Say “Editor agent” or “Note to the editor” before a request. “End direction” marks its end. The scanner also recognizes phrases such as “switch to camera.” It searches every timed transcript, including skipped material. It keeps up to 35 seconds of context and tolerates pauses up to five seconds after “Editor agent.” Review the transcript for less explicit cues. A rough cut skips whole speech blocks covered by an explicit address. Mixed dialogue and ambiguous cues stay available for manual editing. Restore false positives in the player.
+Say “Editor agent” or “Note to the editor” before a request. “End direction” marks its end. The scanner also recognizes phrases such as “switch to camera” and sentences that ask for something to be done with the recording, such as “don’t make this into a video” or “just get some little clips.” It searches every timed transcript, including skipped material. It keeps up to 35 seconds of context and tolerates pauses up to five seconds after “Editor agent.” It still misses requests, so read the transcript even when it finds none. A rough cut skips whole speech blocks covered by an explicit address. Mixed dialogue and ambiguous cues stay available for manual editing. Restore false positives in the player.
 
 Run `cutlet directions` to print candidates and save out/directions.json. The waveform player lists them and links to matching scenes in the selected version. Use `cutlet directions ID --status done --reason "Composite in scene s004"` after checking the result. Use dismissed for a false positive or pending to reopen it. Decisions survive re-cutting the same transcript. Status changes leave the actual cuts alone. Rebuild the player before exporting more edits from it.
 

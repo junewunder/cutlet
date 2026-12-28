@@ -141,6 +141,9 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub directions: BTreeMap<String, crate::editing::DirectionNote>,
     pub source: PathBuf,
+    /// Desktop recording on the camera clock, for clips and stills.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<PathBuf>,
     #[serde(default = "first_track")]
     pub audio_track: usize,
     pub size: [u32; 2],
@@ -198,6 +201,7 @@ impl Project {
         let dir = root()?;
         let base = dir.parent().context("missing main checkout")?;
         p.source = base.join(&p.source);
+        p.screen = p.screen.map(|s| base.join(s));
         for take in p.takes.values_mut() {
             take.source = base.join(&take.source);
         }
@@ -452,6 +456,29 @@ pub fn transcript(file: &Path) -> Result<Vec<Word>> {
     );
     Ok(out)
 }
+/// The parts of a quiet stretch that no timed word reaches, with room to breathe.
+fn between_words(words: &[Word], start: f64, end: f64) -> Vec<(f64, f64)> {
+    const HANDLE: f64 = 0.1;
+    const SHORTEST: f64 = 0.33;
+    let mut out = vec![];
+    let mut x = start;
+    for w in words {
+        if w.start - HANDLE >= end {
+            break;
+        }
+        if w.end + HANDLE <= x {
+            continue;
+        }
+        if w.start - HANDLE - x >= SHORTEST {
+            out.push((x, w.start - HANDLE));
+        }
+        x = x.max(w.end + HANDLE);
+    }
+    if end - x >= SHORTEST {
+        out.push((x, end));
+    }
+    out
+}
 pub fn rough(
     source: &Path,
     words: Vec<Word>,
@@ -477,10 +504,13 @@ pub fn rough(
             continue;
         }
         if quiet >= 33 {
-            let mut x = (i - quiet) as f64 * 0.02 + 0.14;
+            let x = (i - quiet) as f64 * 0.02 + 0.14;
             let y = (i as f64 * 0.02 - 0.18).min(d);
-            if !words.iter().any(|w| w.start < y && w.end > x) {
-                if x - last >= 0.35 {
+            // Quiet word endings fall under the threshold, so a pause usually
+            // overlaps the words around it. Keep the words and cut between them.
+            for (mut x, y) in between_words(&words, x, y) {
+                // A sliver between pauses goes with them, unless someone speaks in it.
+                if x - last >= 0.35 || words.iter().any(|w| w.start < x && w.end > last) {
                     spans.push((last, x, true))
                 } else {
                     x = last
@@ -491,7 +521,8 @@ pub fn rough(
         }
         quiet = 0;
     }
-    if d - last >= 0.35 || spans.is_empty() {
+    let spoken = d - last >= 0.2 && words.iter().any(|w| w.end > last);
+    if d - last >= 0.35 || spoken || spans.is_empty() {
         spans.push((last, d, true))
     } else if let Some(span) = spans.last_mut() {
         span.1 = d
@@ -579,6 +610,7 @@ pub fn rough(
         takes: BTreeMap::new(),
         directions,
         source: source.canonicalize()?,
+        screen: None,
         audio_track,
         size,
         words,

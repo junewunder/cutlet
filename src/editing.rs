@@ -121,7 +121,136 @@ pub fn detect(take: &str, words: &[Word]) -> BTreeMap<String, DirectionNote> {
             },
         );
     }
+    for (first, last) in requests(words) {
+        let (start, end) = (words[first].start, words[last].end);
+        if found.values().any(|n| n.start < end && n.end > start) {
+            continue;
+        }
+        let text = words[first..=last]
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let id = format!(
+            "{take}-{}-{}",
+            (start * 1000.).round() as u64,
+            &hash(&text)[..8]
+        );
+        found.insert(
+            id,
+            DirectionNote {
+                take: take.into(),
+                start,
+                end,
+                text,
+                status: "pending".into(),
+                resolution: String::new(),
+            },
+        );
+    }
     found
+}
+
+/// Sentences that ask for something to be done with the recording itself, such
+/// as "don't make this into a video" or "get some little clips from it".
+/// Returns inclusive word ranges, joining neighbouring sentences.
+fn requests(words: &[Word]) -> Vec<(usize, usize)> {
+    const ASKS: &[&str] = &[
+        "don't",
+        "dont",
+        "please",
+        "just get",
+        "get some",
+        "get me",
+        "maybe we can",
+        "i would love for",
+        "i'd love for",
+        "i want this",
+        "i want the",
+        "make this",
+        "make sure",
+        "turn this",
+        "put this",
+        "can you",
+        "could you",
+        "do not",
+    ];
+    const OBJECTS: &[&str] = &[
+        "video",
+        "clip",
+        "clips",
+        "screenshot",
+        "screenshots",
+        "stills",
+        "thumbnail",
+        "edit",
+        "footage",
+        "recording",
+        "audio",
+        "transcript",
+        "rough cut",
+        "b-roll",
+    ];
+    // How many words may separate the ask from the thing asked about.
+    const REACH: usize = 14;
+    let plain = words
+        .iter()
+        .map(|w| {
+            w.text
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+                .replace('’', "'")
+        })
+        .collect::<Vec<_>>();
+    let matches = |i: usize, end: usize, phrases: &[&str]| {
+        phrases.iter().any(|p| {
+            let n = p.split(' ').count();
+            i + n <= end && p.split(' ').eq(plain[i..i + n].iter().map(String::as_str))
+        })
+    };
+    let mut out: Vec<(usize, usize)> = vec![];
+    let mut first = 0;
+    for i in 0..words.len() {
+        let ends = words[i].text.trim_end().ends_with(['.', '?', '!'])
+            || words.get(i + 1).is_none_or(|n| n.start - words[i].end > 2.)
+            || i - first >= 40;
+        if !ends {
+            continue;
+        }
+        let asks = (first..=i)
+            .filter(|&k| matches(k, i + 1, ASKS))
+            .collect::<Vec<_>>();
+        if (first..=i)
+            .filter(|&k| matches(k, i + 1, OBJECTS))
+            .any(|k| asks.iter().any(|a| a.abs_diff(k) <= REACH))
+        {
+            match out.last_mut() {
+                Some(last)
+                    if last.1 + 1 == first
+                        && words[first].start - words[last.1].end < 2.
+                        && words[i].end - words[last.0].start < 35. =>
+                {
+                    last.1 = i
+                }
+                _ => out.push((first, i)),
+            }
+        }
+        first = i + 1;
+    }
+    out
+}
+
+/// Phrase matching misses requests, so an empty list must never read as "none".
+pub fn summarize(notes: &BTreeMap<String, DirectionNote>, timed: bool) {
+    if !timed {
+        println!("No timed words to search. Transcribe the recording first.");
+        return;
+    }
+    println!(
+        "{} possible direction{} found by phrase. Read the whole transcript for others.",
+        notes.len(),
+        if notes.len() == 1 { "" } else { "s" }
+    );
 }
 
 pub fn scan(p: &mut Project) {
@@ -173,6 +302,10 @@ pub fn review(
         );
     }
     show(&p);
+    summarize(
+        &p.directions,
+        !p.words.is_empty() || p.takes.values().any(|t| !t.words.is_empty()),
+    );
     fs::create_dir_all("out")?;
     save("out/directions.json", &p.directions)
 }

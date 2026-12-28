@@ -1335,3 +1335,182 @@ fn pages_block_external_requests_and_fail_on_errors() {
     std::os::unix::fs::symlink(s.path("edit.json"), s.path("pages/bad/link")).unwrap();
     s.fail(&["animate", page, "--duration", "0.1"]);
 }
+
+#[test]
+fn rough_cuts_pauses_that_overlap_word_edges() {
+    let s = Studio::new();
+    // Tone, silence, tone, silence, tone. The words spill into both silences.
+    let made = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=320x240:d=9:r=30",
+        ])
+        .args(["-f", "lavfi", "-i"])
+        .arg("aevalsrc='0.3*sin(2*PI*300*t)*(lt(t,1)+between(t,4,4.2)+gt(t,8))':d=9")
+        .args(["-shortest", "-c:a", "pcm_s16le"])
+        .arg(s.path("media/pauses.mkv"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let word = |text: &str, start: u32, end: u32| json!({"text":text,"start":start,"end":end});
+    let words = json!({"words":[
+        word("one", 0, 1400), word("two", 3900, 4300), word("three", 7600, 9000)
+    ]});
+    fs::write(s.path("words.json"), words.to_string()).unwrap();
+    fs::remove_file(s.path("edit.json")).unwrap();
+    s.run(&["init", "media/pauses.mkv", "--words", "words.json"]);
+    s.run(&["plan"]);
+    let edit = s.json("edit.json");
+    let spans = |keep: bool| {
+        edit["scenes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|v| v["keep"] == keep)
+            .map(|v| (v["start"].as_f64().unwrap(), v["end"].as_f64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let cut = spans(false);
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    assert!(
+        (cut[0].0 - 1.5).abs() < 0.01 && (cut[0].1 - 3.8).abs() < 0.03,
+        "{cut:?}"
+    );
+    assert!(
+        (cut[1].0 - 4.4).abs() < 0.05 && (cut[1].1 - 7.5).abs() < 0.01,
+        "{cut:?}"
+    );
+    for (start, end) in [(0., 1.4), (3.9, 4.3), (7.6, 9.)] {
+        assert!(spans(true).iter().any(|k| k.0 <= start && k.1 >= end));
+    }
+}
+
+#[test]
+fn plain_requests_are_directions_and_none_is_never_silent() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    let say = |text: &str, from: f64| {
+        text.split(' ')
+            .enumerate()
+            .map(|(i, w)| {
+                let start = from + i as f64 * 0.1;
+                json!({"text":w,"start":start,"end":start + 0.08})
+            })
+            .collect::<Vec<_>>()
+    };
+    p["words"] = json!(say("I still like this demo. It has diagrams.", 0.));
+    s.save(&p);
+    let none = s.run(&["directions"]);
+    assert!(none.contains("0 possible directions") && none.contains("Read the whole transcript"));
+    let mut words = say(
+        "Hello there. Don\u{2019}t make this into a video. Just get some little clips from it.",
+        0.,
+    );
+    words.extend(say("Something else entirely.", 6.));
+    p["words"] = json!(words);
+    s.save(&p);
+    s.run(&["directions"]);
+    let notes = s.json("out/directions.json");
+    let notes = notes.as_object().unwrap();
+    assert_eq!(notes.len(), 1);
+    let text = notes.values().next().unwrap()["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Don") && text.ends_with("clips from it."),
+        "{text}"
+    );
+}
+
+#[test]
+fn clips_pair_camera_and_screen_frame_for_frame() {
+    let s = Studio::new();
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg("color=red:s=640x400:r=25:d=2[a];color=blue:s=640x400:r=25:d=4[b];[a][b]concat")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(s.path("media/screen.mp4"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut p = s.json("edit.json");
+    p["screen"] = json!("media/screen.mp4");
+    s.save(&p);
+    s.run(&["clip", "moment", "1.5", "3.25", "--still", "2.5"]);
+    let frames = |file: &str| {
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-count_frames", "-select_streams", "v"])
+            .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
+            .arg(s.path(file))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    // 1.75 s is 52.5 frames, rounded to even.
+    assert_eq!(frames("out/clips/moment.camera.mp4"), "52");
+    assert_eq!(frames("out/clips/moment.screen.mp4"), "52");
+    let pixel = |file: &str, at: &str| {
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", at, "-i"])
+            .arg(s.path(file))
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=1:1,format=rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        out.stdout
+    };
+    // The screen turns blue at 2 s, half a second into the clip.
+    let (before, after) = (
+        pixel("out/clips/moment.screen.mp4", "0.4"),
+        pixel("out/clips/moment.screen.mp4", "0.6"),
+    );
+    assert!(before[0] > 200 && before[2] < 60, "{before:?}");
+    assert!(after[2] > 200 && after[0] < 60, "{after:?}");
+    let still = pixel("out/stills/moment.screen.png", "0");
+    assert!(still[2] > 200, "{still:?}");
+    assert!(s.path("out/stills/moment.camera.png").exists());
+
+    s.run(&["still", "face", "1", "--only", "camera"]);
+    assert!(!s.path("out/stills/face.screen.png").exists());
+    s.fail(&["clip", "moment", "3", "2"]);
+    s.fail(&["clip", "../moment", "1", "2"]);
+    assert!(
+        s.fail(&["clip", "late", "5", "7"])
+            .contains("screen ends at")
+    );
+    assert!(!s.path("out/clips/late.camera.mp4").exists());
+    s.run(&["rough", "--apply"]);
+    assert!(s.json("edit.json")["screen"].is_string());
+}
+
+#[test]
+fn help_leads_with_video_and_output_can_be_cut_short() {
+    let s = Studio::new();
+    let help = s.run(&["--help"]);
+    assert!(help.contains("storyboard") && !help.contains("stack-lander"));
+    assert!(s.run(&["help"]).contains("stack-lander"));
+    let mut p = s.json("edit.json");
+    // More than a pipe buffer, so the reader is gone before printing ends.
+    p["scenes"]["a"]["intent"] = json!("x".repeat(200_000));
+    s.save(&p);
+    let out = Command::new("sh")
+        .args(["-c", &format!("'{BIN}' storyboard | head -c 10")])
+        .current_dir(s.0.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout.len(), 10);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

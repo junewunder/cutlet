@@ -1,5 +1,5 @@
 use crate::{demo, media::*, project::*, render, ui};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use std::{fs, path::Path, process::ExitCode};
 use wf::{Factory, Handler};
@@ -10,13 +10,85 @@ fn flag(id: &'static str) -> Arg {
 fn value<'a>(m: &'a ArgMatches, key: &str) -> Option<&'a str> {
     m.get_one::<String>(key).map(String::as_str)
 }
+fn number(m: &ArgMatches, key: &str) -> Result<Option<f64>> {
+    value(m, key)
+        .map(|v| {
+            v.parse()
+                .with_context(|| format!("{key}: expected seconds, got {v}"))
+        })
+        .transpose()
+}
+fn screen() -> Arg {
+    Arg::new("screen")
+        .long("screen")
+        .value_name("FILE")
+        .help("Desktop recording on the camera clock. Defaults to \"screen\" in edit.json")
+}
+fn only() -> Arg {
+    Arg::new("only")
+        .long("only")
+        .value_parser(["camera", "screen"])
+        .help("Write one picture instead of both")
+}
+
+// The factory adds dozens of commands of its own. Lead with the video ones.
+const VIDEO: &[(&str, &[&str])] = &[
+    ("Start", &["init", "transcribe", "rough", "take", "demo"]),
+    ("Pull moments out", &["clip", "still"]),
+    (
+        "Look through footage",
+        &["storyboard", "directions", "activity", "markers", "player"],
+    ),
+    ("Build", &["plan", "animate", "isolate", "focus", "render"]),
+    (
+        "Check",
+        &["check", "repeats", "check-words", "privacy", "evidence"],
+    ),
+    ("Finish", &["review", "notes", "script", "release"]),
+];
+pub fn video_help() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    let asked = match (args.next(), args.next()) {
+        (None, _) => true,
+        (Some(a), None) => a == "--help" || a == "-h",
+        _ => false,
+    };
+    if asked {
+        stop_with_reader();
+        let mut abouts = vec![];
+        collect(Factory::new("cutlet"), &mut abouts);
+        println!("Edit narrated recordings locally.\n\nUsage: cutlet <COMMAND>");
+        for (title, names) in VIDEO {
+            println!("\n{title}:");
+            for name in *names {
+                let about = abouts.iter().find(|(n, _)| n == name);
+                println!("  {name:<13}{}", about.expect("a registered command").1);
+            }
+        }
+        println!(
+            "\ncutlet <COMMAND> --help explains one command.\ncutlet help lists every command, including the factory's (lane, tracker, status…)."
+        );
+    }
+    asked
+}
+// Rust ignores SIGPIPE, so printing into a closed `| head` panics. Only for
+// commands that just print: a browser or worker pipe closing must stay an error.
+fn stop_with_reader() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
 fn words() -> Arg {
     Arg::new("words").long("words").value_name("TRANSCRIPT")
 }
-pub fn register(mut factory: Factory) -> Factory {
+pub fn register(factory: Factory) -> Factory {
+    collect(factory, &mut vec![])
+}
+fn collect(mut factory: Factory, abouts: &mut Vec<(&'static str, &'static str)>) -> Factory {
     // Store-free handlers also work inside a running lane's check process.
     macro_rules! add {
         ($name:literal, $about:literal $(, $arg:expr)*) => {
+            abouts.push(($name, $about));
             factory = factory.command_with_subcommands(
                 Command::new($name).about($about)$(.arg($arg))*,
                 1,
@@ -97,6 +169,29 @@ pub fn register(mut factory: Factory) -> Factory {
         "Find source transients and dark intervals for sync and ending cuts",
         Arg::new("take").long("take")
     );
+    add!(
+        "clip",
+        "Cut matching camera and screen files from a recording",
+        Arg::new("name").required(true),
+        Arg::new("start").required(true).help("Recording seconds"),
+        Arg::new("end").required(true).help("Recording seconds"),
+        Arg::new("still")
+            .long("still")
+            .value_name("AT")
+            .help("Also save stills at this recording second"),
+        screen(),
+        only(),
+        Arg::new("take").long("take")
+    );
+    add!(
+        "still",
+        "Save camera and screen stills from a recording",
+        Arg::new("name").required(true),
+        Arg::new("at").required(true).help("Recording seconds"),
+        screen(),
+        only(),
+        Arg::new("take").long("take")
+    );
     add!("storyboard", "List visual directions and source intervals");
     add!("plan", "Validate the timeline and media");
     add!(
@@ -158,6 +253,12 @@ pub fn register(mut factory: Factory) -> Factory {
 }
 
 fn execute(action: &str, m: &ArgMatches) -> Result<()> {
+    if matches!(
+        action,
+        "storyboard" | "directions" | "evidence" | "script" | "repeats"
+    ) {
+        stop_with_reader();
+    }
     match action {
         "animate" => {
             return crate::pages::animate(
@@ -260,6 +361,32 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 value(m, "replace"),
             );
         }
+        "clip" | "still" => {
+            let (camera, track) = recording()?;
+            let take = value(m, "take");
+            // The project's screen file is timed to its original recording.
+            let screen = value(m, "screen")
+                .map(Into::into)
+                .or_else(|| p.screen.clone().filter(|_| take.is_none()));
+            let cut = crate::clips::Cut {
+                name: value(m, "name").unwrap(),
+                camera,
+                track,
+                words: take.map_or(&p.words, |t| &p.takes[t].words),
+                screen,
+                only: value(m, "only"),
+                sound: p.sound()?,
+            };
+            if action == "still" {
+                cut.still(number(m, "at")?.unwrap())?
+            } else {
+                cut.clip(
+                    number(m, "start")?.unwrap(),
+                    number(m, "end")?.unwrap(),
+                    number(m, "still")?,
+                )?
+            }
+        }
         "isolate" => crate::isolate::isolate(
             recording()?.0,
             value(m, "start").unwrap().parse()?,
@@ -307,10 +434,9 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 .status()?;
             ensure!(status.success(), "transcription failed");
             println!("Saved {output}");
-            crate::editing::show_notes(&crate::editing::detect(
-                "transcript",
-                &transcript(Path::new(output))?,
-            ));
+            let notes = crate::editing::detect("transcript", &transcript(Path::new(output))?);
+            crate::editing::show_notes(&notes);
+            crate::editing::summarize(&notes, true);
         }
         "markers" => {
             let (source, track) = recording()?;
@@ -330,6 +456,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
             );
             let mut edit = rough(&p.source, timings, p.size, p.audio_track)?;
             edit.directions.extend(p.directions);
+            edit.screen = p.screen;
             if let Some(decisions) = p.extra.remove("repeat_decisions") {
                 edit.extra.insert("repeat_decisions".into(), decisions);
             }
