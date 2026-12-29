@@ -19,3 +19,7 @@ percent-encoding = "2"
 
 [profile.dev]
 debug = 0
+
+# Every check hashes the recordings, at a tenth of the speed without this.
+[profile.dev.package.sha2]
+opt-level = 3
