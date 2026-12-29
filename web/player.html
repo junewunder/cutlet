@@ -53,6 +53,9 @@
   select {
     cursor: pointer;
   }
+  a { color: #bcf58b; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { flex: 1; }
   button:hover,
   .active {
     border-color: #b6f184;
@@ -154,14 +157,26 @@
   <h1><b>◩</b> Cutlet <small> / ROUGH CUT</small></h1>
   <select id="version" aria-label="Version"></select
   ><button id="undo">Undo</button
-  ><button class="primary" id="save">Export edit.json ↓</button>
+  ><button id="save">Export draft ↓</button>
+  <button class="primary" hidden id="commit">Save changes</button>
 </header>
+<div class="bar">
+  <output id="status" role="status">Portable copy · Use cutlet apply with the exported draft</output>
+  <button id="reload" hidden>Reload latest</button>
+  <a href="review.html" id="review" target="_blank" rel="noopener">Screen masters ↗</a>
+</div>
+<details id="handoff" hidden>
+  <summary>Use saved changes with an agent</summary>
+  <p>T3 Code can read this checkout’s edit.json immediately. A wfactory lane starts from edits/main.
+  Review the diff, commit only edit.json on the private project branch and push to edits/main before starting a lane.
+  After landing, fast-forward the clean checkout, run cutlet render and reload here.</p>
+</details>
 <main>
   <section>
-    <video id="v" src="source.mp4" playsinline></video>
+    <video id="v" playsinline></video>
     <div class="bar">
       <button id="play" class="primary">Play cut</button
-      ><button id="raw">Source</button><button id="join">Audition join</button
+      ><button id="here">Play from here</button><button id="raw">Source</button><button id="join">Audition join</button
       ><button id="split">Split</button><output id="clock"></output>
     </div>
   </section>
@@ -171,7 +186,7 @@
   </aside>
 </main>
 <div class="bar">
-  <small>SOURCE WAVEFORM · Drag either green edge to trim</small
+  <small>SOURCE WAVEFORM · Drag inside to move · Drag an edge to resize · Drag outside or Shift-drag to add a segment</small
   ><button id="minus">−</button><button id="plus">+</button
   ><small id="scale"></small>
 </div>

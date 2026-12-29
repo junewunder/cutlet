@@ -60,6 +60,8 @@
     color: #efc793;
     white-space: pre-wrap;
   }
+  a { color: #bcf58b; }
+  #notes button { display: block; overflow-wrap: anywhere; }
   pre {
     white-space: pre-wrap;
   }
@@ -76,6 +78,10 @@
   <b>◩</b> Cutlet / Screening
   <select id="version"></select>
 </h1>
+<p><a href="index.html" id="editor" target="_blank" rel="noopener">Rough cut ↗</a>
+  <button id="reload" hidden>Reload latest</button>
+  <output role="status">Portable screening · Export notes and run cutlet notes FILE</output>
+</p>
 <main>
   <section>
     <video controls playsinline></video>
@@ -89,7 +95,8 @@
         Add note
       </button>
     </form>
-    <pre></pre>
+    <div id="notes"></div>
+    <button hidden id="retry">Retry save</button>
     <button id="save">Export notes</button>
   </section>
   <aside></aside>

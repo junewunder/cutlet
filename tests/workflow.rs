@@ -195,11 +195,71 @@ fn rough() {
 #[test]
 fn notes() {
     let s = Studio::new();
+    s.run(&["player"]);
+    let html = fs::read_to_string(s.path("out/index.html")).unwrap();
+    let data: Value = serde_json::from_str(
+        html.split_once("id=\"data\">")
+            .unwrap()
+            .1
+            .split_once("</script>")
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    let mut draft = data[0].clone();
+    draft["base"] = data[2].clone();
+    draft["scenes"]["a"]["end"] = json!(2.6);
+    fs::write(s.path("draft.json"), draft.to_string()).unwrap();
     let r = s.build();
     fs::write(s.path("notes.json"),json!([{"version":"question","id":"a","at":0.25,"sceneTime":0.25,"text":"Trim","sha256":r["versions"]["question"]["sha256"]}]).to_string()).unwrap();
     s.run(&["notes", "notes.json"]);
     assert_eq!(s.json("edit.json")["notes"][0]["text"], "Trim");
+    let once = fs::read(s.path("edit.json")).unwrap();
+    assert!(s.fail(&["apply", "draft.json"]).contains("edit changed"));
+    s.run(&["notes", "notes.json"]);
+    assert_eq!(fs::read(s.path("edit.json")).unwrap(), once);
+    let mut batch = s.json("notes.json");
+    batch[0]["text"] = json!("Second batch");
+    fs::write(s.path("notes.json"), batch.to_string()).unwrap();
+    s.run(&["notes", "notes.json"]);
+    let mut edit = s.json("edit.json");
+    assert_eq!(edit["notes"].as_array().unwrap().len(), 2);
+    s.fail(&["check"]);
+    batch[0]["sceneTime"] = json!(42);
+    fs::write(s.path("bad.json"), batch.to_string()).unwrap();
+    assert!(s.fail(&["notes", "bad.json"]).contains("timestamp"));
+    edit["scenes"]["a"]["end"] = json!(2.55);
+    s.save(&edit);
     assert!(s.fail(&["notes", "notes.json"]).contains("edit changed"));
+    assert_eq!(s.json("edit.json"), edit);
+}
+
+#[test]
+fn guarded_player_save() {
+    use sha2::{Digest, Sha256};
+    let s = Studio::new();
+    let mut edit = s.json("edit.json");
+    edit["custom"] = json!({"keep":"yes"});
+    edit["scenes"]["a"]["extension"] = json!(true);
+    s.save(&edit);
+    let base = format!(
+        "{:x}",
+        Sha256::digest(fs::read(s.path("edit.json")).unwrap())
+    );
+    let mut draft =
+        json!({"base":base,"scenes":edit["scenes"],"versions":edit["versions"],"notes":[]});
+    draft["scenes"]["a"]["gain"] = json!(99);
+    fs::write(s.path("draft.json"), draft.to_string()).unwrap();
+    s.fail(&["apply", "draft.json"]);
+    assert_eq!(s.json("edit.json"), edit);
+    draft["scenes"]["a"]["gain"] = json!(-3);
+    draft["scenes"]["a"]["extension"] = json!(false);
+    fs::write(s.path("draft.json"), draft.to_string()).unwrap();
+    s.run(&["apply", "draft.json"]);
+    assert_eq!(s.json(&format!(".cutlet/history/{base}.json")), edit);
+    edit["scenes"]["a"]["gain"] = json!(-3);
+    assert_eq!(s.json("edit.json"), edit);
+    s.fail(&["apply", "draft.json"]);
 }
 #[test]
 fn mix() {
@@ -1807,6 +1867,93 @@ fn help_leads_with_video_and_output_can_be_cut_short() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn private_editor_http() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpStream,
+        process::{Child, Stdio},
+    };
+    struct Server(Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let s = Studio::new();
+    let mut server = Server(
+        Command::new(BIN)
+            .arg("serve")
+            .current_dir(s.0.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(server.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let (host, token) = line
+        .trim()
+        .split_once("http://")
+        .unwrap()
+        .1
+        .split_once('/')
+        .unwrap();
+    let send = |method: &str, path: &str, headers: &str, body: &str| {
+        let mut tcp = TcpStream::connect(host).unwrap();
+        // Read the HTML as a single body without HTTP/1.1 chunk framing.
+        let protocol = if path == token {
+            "HTTP/1.0"
+        } else {
+            "HTTP/1.1"
+        };
+        write!(tcp,"{method} /{path} {protocol}\r\nHost: {host}\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        let mut response = Vec::new();
+        tcp.read_to_end(&mut response).unwrap();
+        String::from_utf8_lossy(&response).into_owned()
+    };
+    assert!(send("GET", "state", "", "").starts_with("HTTP/1.1 403"));
+    assert!(send("GET", &format!("{token}../edit.json"), "", "").starts_with("HTTP/1.1 409"));
+    let page = send("GET", token, "", "");
+    let data: Value = serde_json::from_str(
+        page.split_once("id=\"data\">")
+            .unwrap()
+            .1
+            .split_once("</script>")
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    let proxy = format!("{token}{}", data[1]["original"]["file"].as_str().unwrap());
+    let range = send("GET", &proxy, "Range: bytes=4-7\r\n", "");
+    assert!(range.starts_with("HTTP/1.1 206") && range.ends_with("ftyp"));
+    let mut draft = data[0].clone();
+    draft["base"] = data[2].clone();
+    draft["scenes"]["a"]["end"] = json!(2.65);
+    let save = format!("{token}save");
+    let headers = format!("Origin: http://{host}\r\nContent-Type: application/json\r\n");
+    let body = draft.to_string();
+    assert!(
+        send(
+            "POST",
+            &save,
+            "Origin: http://other\r\nContent-Type: application/json\r\n",
+            &body
+        )
+        .starts_with("HTTP/1.1 403")
+    );
+    let lock = fs::File::open(s.path(".cutlet/write.lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(send("POST", &save, &headers, &body).contains("busy"));
+    drop(lock);
+    let response = send("POST", &save, &headers, &body);
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(send("POST", &save, &headers, &body).contains("edit changed"));
+    assert_eq!(s.json("edit.json")["scenes"]["a"]["end"], 2.65);
 }
 
 const RED: [u8; 3] = [0xc8, 0x3c, 0x28];

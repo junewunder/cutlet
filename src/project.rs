@@ -196,8 +196,10 @@ impl Project {
         Ok(target)
     }
     pub fn load() -> Result<Self> {
-        let mut p: Self =
-            serde_json::from_slice(&fs::read("edit.json").context("run cutlet init first")?)?;
+        Self::parse(&fs::read("edit.json").context("run cutlet init first")?)
+    }
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut p: Self = serde_json::from_slice(bytes)?;
         let places = crate::made::Places::find()?;
         p.source = places.resolve(&p.source);
         p.screen = p.screen.map(|s| places.resolve(&s));

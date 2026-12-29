@@ -16,6 +16,8 @@ wf = { git = "https://github.com/junewunder/wfactory", rev = "66ddaba8dc41c54377
 base64 = "0.22"
 libc = "0.2"
 percent-encoding = "2"
+tiny_http = "0.12"
+getrandom = "0.4"
 
 [profile.dev]
 debug = 0

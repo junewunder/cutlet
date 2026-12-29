@@ -37,7 +37,15 @@ const VIDEO: &[(&str, &[&str])] = &[
     ("Pull moments out", &["clip", "still"]),
     (
         "Look through footage",
-        &["storyboard", "directions", "activity", "markers", "player"],
+        &[
+            "storyboard",
+            "directions",
+            "activity",
+            "markers",
+            "player",
+            "serve",
+            "apply",
+        ],
     ),
     (
         "Build",
@@ -270,6 +278,12 @@ fn collect(mut factory: Factory, abouts: &mut Vec<(&'static str, &'static str)>)
         flag("strict")
     );
     add!("demo", "Generate the narrated example footage");
+    add!("serve", "Open a private local editor and screening server");
+    add!(
+        "apply",
+        "Apply a revision-checked player draft",
+        Arg::new("file").required(true)
+    );
     add!("player", "Build the waveform editor");
     add!(
         "notes",
@@ -300,7 +314,34 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
     ) {
         stop_with_reader();
     }
+    if action == "serve" {
+        return crate::serve::run();
+    }
+    let _guard = matches!(
+        action,
+        "player"
+            | "render"
+            | "review"
+            | "focus"
+            | "release"
+            | "notes"
+            | "apply"
+            | "rough"
+            | "init"
+            | "take"
+            | "directions"
+            | "repeats"
+            | "demo"
+    )
+    .then(ui::lock)
+    .transpose()?;
     match action {
+        "apply" => {
+            return ui::apply(&serde_json::from_slice(&fs::read(
+                value(m, "file").unwrap(),
+            )?)?)
+            .map(drop);
+        }
         "animate" => {
             return crate::pages::animate(
                 Path::new(value(m, "page").unwrap()),

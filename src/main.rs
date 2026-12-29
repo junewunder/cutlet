@@ -18,6 +18,7 @@ mod render;
 mod repeats;
 mod replay;
 mod screen;
+mod serve;
 mod slices;
 mod ui;
 use std::process::ExitCode;

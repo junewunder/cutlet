@@ -1,8 +1,77 @@
 "use strict";
 (() => {
-    const report = JSON.parse(document.getElementById("data").textContent);
+    const data = JSON.parse(document.getElementById("data").textContent);
+    const live = !!data.screening, report = data.screening ?? data;
     const $ = (s) => document.querySelector(s);
     const video = $("video"), select = $("select"), notes = [];
+    const pending = [];
+    let saving = false, exported = 0;
+    const status = $("output");
+    function showNotes() {
+        $("#notes").replaceChildren();
+        for (const n of [...(data.saved ?? []), ...notes]) {
+            const b = document.createElement("button");
+            b.textContent = (pending.includes(n) ? "Unsaved · " : "") + n.version + " / " + n.id + " · " + n.at.toFixed(2) + "s   " + n.text;
+            b.onclick = () => {
+                if (select.value !== n.version) {
+                    select.value = n.version;
+                    load();
+                }
+                jump(n.at);
+            };
+            $("#notes").append(b);
+        }
+    }
+    async function save() {
+        if (saving || !pending.length)
+            return;
+        saving = true;
+        $("#retry").hidden = true;
+        status.textContent = "Saving…";
+        const count = pending.length;
+        try {
+            const res = await fetch("notes", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ notes: pending, report: data.report }) });
+            if (!res.ok)
+                throw Error(await res.text());
+            data.revision = (await res.json()).revision;
+            pending.splice(0, count);
+            saving = false;
+            status.textContent = "Notes saved locally · edit.json";
+            showNotes();
+            if (pending.length)
+                void save();
+        }
+        catch (e) {
+            status.textContent = "Save unconfirmed · " + e;
+            saving = false;
+            $("#retry").hidden = false;
+        }
+    }
+    if (live) {
+        $("#editor").href = "./";
+        $("#reload").hidden = false;
+        $("#reload").onclick = () => location.reload();
+        $("#retry").onclick = save;
+        status.textContent = "Screening notes save to edit.json";
+        setInterval(async () => {
+            try {
+                const state = await (await fetch("state")).json();
+                if (!saving && !pending.length && (state.report !== data.file || state.revision !== data.revision))
+                    status.textContent = "Edit or screening updated · Reload latest";
+            }
+            catch {
+                status.textContent = "Server unavailable · Export any unsaved notes";
+            }
+        }, 4000);
+    }
+    window.onbeforeunload = e => {
+        if (saving || (live ? pending.length : notes.length !== exported) || $("input").matches(":valid")) {
+            e.preventDefault();
+            e.returnValue = true;
+        }
+    };
+    video.onerror = () => { status.textContent = "Master unavailable · Check the render and reload"; };
     let end = Infinity;
     for (let k in report.versions)
         select.add(new Option(k, k));
@@ -27,7 +96,7 @@
     function load() {
         let v = current();
         end = Infinity;
-        video.src = select.value + ".mp4";
+        video.src = select.value + ".mp4" + (live ? "?" + v.sha256 : "");
         const info = v.info ?? v.warnings ?? [];
         $("#qc").textContent = [
             v.frames +
@@ -68,12 +137,16 @@
                 row("↳  Play join   " + j.pair + "   /   " + j.at.toFixed(2) + "s", () => jump(j.at - j.offset, j.at + Math.min(1.25, v.timeline[i + 1].duration)));
         });
     }
+    $("input").onfocus = () => video.pause();
     $("form").onsubmit = (e) => {
         e.preventDefault();
+        if (!$("input").value.trim())
+            return;
         let at = video.currentTime, s = current()
             .timeline.filter((s) => s.at <= at)
             .pop();
         notes.push({
+            cut: report.cut,
             version: select.value,
             sha256: current().sha256,
             id: s.id,
@@ -81,15 +154,11 @@
             sceneTime: at - s.at,
             text: $("input").value,
         });
-        $("pre").textContent = notes
-            .map((n) => n.version +
-            " / " +
-            n.id +
-            " +" +
-            n.sceneTime.toFixed(2) +
-            "s   " +
-            n.text)
-            .join("\n");
+        if (live) {
+            pending.push(notes[notes.length - 1]);
+            void save();
+        }
+        showNotes();
         $("input").value = "";
     };
     $("#save").onclick = () => {
@@ -97,7 +166,16 @@
         a.href = URL.createObjectURL(new Blob([JSON.stringify(notes, null, 2)]));
         a.download = "notes.json";
         a.click();
+        exported = notes.length;
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     };
-    select.onchange = load;
+    select.onchange = () => {
+        const at = video.currentTime, playing = !video.paused;
+        load();
+        video.currentTime = at;
+        if (playing)
+            void video.play();
+    };
+    showNotes();
     load();
 })();

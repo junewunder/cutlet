@@ -10,7 +10,7 @@ use std::{
 fn key(v: Value) -> String {
     hash(v.to_string())
 }
-fn input_hashes(p: &Project) -> Result<Value> {
+pub fn input_hashes(p: &Project) -> Result<Value> {
     let mut files = std::collections::BTreeSet::from([&p.source]);
     files.extend(p.takes.values().map(|t| &t.source));
     if let Some(b) = &p.bed {
@@ -40,6 +40,11 @@ fn input_hashes(p: &Project) -> Result<Value> {
 }
 
 pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
+    let edit_bytes = fs::read("edit.json")?;
+    let mut checked = Project::parse(&edit_bytes)?;
+    crate::editing::scan(&mut checked);
+    ensure!(json!(checked) == json!(p), "edit changed before render");
+    let cut = crate::ui::cut(&serde_json::from_slice(&edit_bytes)?);
     p.validate()?;
     let output = match focus {
         Some(id) => {
@@ -82,7 +87,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         Value::Null
     };
     let mut report =
-        json!({"edit":fingerprint("edit.json")?,"inputs":inputs,"scenes":{},"versions":{}});
+        json!({"edit":hash(&edit_bytes),"cut":cut,"inputs":inputs,"scenes":{},"versions":{}});
     let mut failed = false;
     let mut editor_flags = Vec::new();
     let mut slices = std::collections::BTreeMap::new();
@@ -186,7 +191,9 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
                 .any(|input| Path::new(input).canonicalize().ok().as_ref() == Some(&path))),
             "output would overwrite source"
         );
-        fs::copy(&master, &local)?;
+        let temp = tempfile::NamedTempFile::new_in(&output)?;
+        fs::copy(&master, temp.path())?;
+        temp.persist(&local)?;
         for (i, j) in joins.iter_mut().enumerate() {
             let cut = j["at"].as_f64().unwrap();
             let offset = timeline[i]["duration"].as_f64().unwrap().min(1.25);
@@ -267,7 +274,7 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
     ensure!(!failed, "QC failed");
     if focus.is_none() {
         save(
-            dir.join(format!("{}.review.json", fingerprint("edit.json")?)),
+            dir.join(format!("{}.review.json", hash(&edit_bytes))),
             &report,
         )?
     }

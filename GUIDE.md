@@ -18,9 +18,22 @@ cutlet run-check render --restart
 cargo test --locked
 ```
 
-Open `out/index.html` in a local browser to edit the source proxy. Select a row, drag the green edges, split at the playhead, cut or restore a take, audition the next join, and export. Save the download over `edit.json` and rebuild. The player previews timing with browser seeking. Titles, zoom, captions, B-roll and mixing appear in the rendered screening. Keep the HTML beside its media.
+## Watch and edit locally
 
-Open `out/review.html` for the actual masters. Switch versions, jump to a scene or play across a join, then export notes. Run `cutlet notes /path/to/notes.json` against the same build before changing the edit. The importer checks the master hash, timeline and edit revision. Review notes use master time and scene-relative time. Rough notes use source time. Regenerate the player after a change.
+Run `cutlet serve` from the checkout and open the private URL it prints. The first load prepares source proxies and waveforms. Keep the terminal open. Use a second terminal or T3 Code for CLI work. The server listens on IPv4 loopback at a random port. Anyone with access to the URL on this machine can see private media and edit the project. Keep it out of shared logs, avoid forwarding the port and stop with Ctrl+C. Each restart creates a new URL.
+
+- **Rough cut** previews timing with browser seeking. Drag inside the highlighted scene to move both trim points together, preserving its duration. The selection stops at the ends of the recording. Drag outside the selection in either direction or Shift-drag anywhere to add a new segment after the selected scene in this version. Existing segments stay intact. New segments use the current recording with default gain and zoom and no effects. Release to keep the highlighted range (minimum 0.20 seconds). Escape cancels and Undo reverses the whole gesture. Drag a green edge to adjust one end. Click to seek and use + and − to zoom. Split at the playhead, cut or restore a scene, audition a join and add source-time notes. Switch versions to compare openings or stay on a shared scene. Changes to shared scenes affect every version.
+- **Save changes** validates the draft and writes this checkout’s `edit.json`. Wait for confirmation. Undo works across saves while the tab stays open. Save again to persist an undo. Invalid trims, including cuts through words, stay in the tab for correction.
+- **Screen masters** opens the actual renders with titles, zoom, captions, B-roll and mixing. Run `cutlet render` first and after timeline changes. Switch versions at the same elapsed time or use scene and join buttons. Add note saves immediately with the version, master time, scene offset and master hash. Click a saved note to replay it. A failed save keeps the batch available to retry or export.
+- **Reload latest** picks up changes from T3 Code, other tabs or a new render. A stale rough draft cannot overwrite a newer edit, even when only notes changed. Export your draft before reloading and reconcile the intended changes against the new revision. During a render or another save, wait for it to finish and retry. Cutlet coordinates its local writers with a checkout lock and checks the file again before replacement. External editors and Git do not honor that lock. Avoid changing files during a save.
+
+Cutlet keeps previous edits from browser saves, draft imports and screening notes in `.cutlet/history/<previous-sha256>.json`. For recovery, stop editing, compare the desired backup against the current edit and preserve the current file before restoring. These files, the player and exported drafts contain private project data. Save does not commit, push or launch agents. T3 Code can inspect the saved local edit directly. For wfactory, [hand the edit to edits/main](#run-a-lane).
+
+### Portable copies
+
+Use `cutlet player` for `out/index.html` and `cutlet render` for `out/review.html`. Keep each HTML file beside its media, including the takes directory. Static copies cannot check the current checkout or save directly. Export a rough draft and run `cutlet apply /path/to/cutlet-draft.json` in the original checkout. The draft carries its base revision. Never copy an old player download over `edit.json`.
+
+Export screening feedback and run `cutlet notes /path/to/notes.json`. Multiple batches against the same cut work and duplicate notes are ignored. The importer checks the timeline, inputs, master bytes, scene and timestamp. Rebuild older screenings once to get the note-independent cut identifier. Any saved edit, including feedback, still needs a fresh render for exact-revision evidence, checks and approval.
 
 ## Bring a recording
 
@@ -183,7 +196,20 @@ git switch -c project
 git push -u edits HEAD:main
 ```
 
-Commit the chosen edit on project and run `git push edits HEAD:main` before starting a lane. The first pair of commands below runs model-free checks. The second pair starts paid Codex sessions and can land the reviewed edit on edits/main. Use one lane per edit file to avoid competing revisions.
+Before starting a lane, check that you are on the private project branch and that the local edits remote points to the intended project. Review the saved file and any commits you would push. For a browser-only change with no other unpublished work, use these commands.
+
+```sh
+git fetch edits
+git status --short --branch
+git log --oneline --left-right edits/main...HEAD
+git diff HEAD -- edit.json
+git commit --only -m "Save reviewed trims and notes" -- edit.json
+git push edits HEAD:main
+```
+
+Stop before committing if edits/main advanced or the diff includes unrelated edits. Reconcile those changes first. The path-limited commit leaves other staged files alone. A push sends every unpublished ancestor, so avoid pushing unrelated history. Never force-push over an agent landing. If a new cut needs changes under pages/, review and include those separately.
+
+The first pair of commands below runs model-free checks. The second pair starts paid Codex sessions and can land the reviewed edit on edits/main. Use one lane per edit file to avoid competing revisions.
 
 ```sh
 cutlet tracker add --kind qc "Measure picture and sound"
