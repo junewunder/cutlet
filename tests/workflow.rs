@@ -360,6 +360,37 @@ fn a_scene_shows_and_sounds_the_moment_it_names() {
             "scene {i} sounds {pitch} Hz"
         );
     }
+    // The same moments through look: 0.5 s spans the cut at 0.8 s.
+    let said = s.run(&["look", "main", "0.55", "1.05"]);
+    assert!(said.contains("Cut at 0.80s, late → early"), "{said}");
+    let files = said
+        .lines()
+        .filter_map(|l| l.split_once("  ").filter(|(l, _)| !l.starts_with("Sound")))
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), 6, "{said}");
+    for (label, file) in &files {
+        let late = label.contains("scene late");
+        assert_eq!(late, file.ends_with("-late.jpg"));
+        let picture = Command::new("ffmpeg")
+            .args(["-v", "error", "-i", file, "-vf", "scale=2:2,format=rgb24"])
+            .args(["-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        // 176 and 96 in the video's limited range.
+        let want = if late { 186 } else { 93 };
+        assert!(
+            picture.stdout[0].abs_diff(want) < 6,
+            "{label}: {:?}",
+            picture.stdout
+        );
+    }
+    assert!(files[0].0.contains("recording 7.5") && files[5].0.contains("scene early"));
+    assert!(s.path(".cutlet/look/main-0.55-1.05/sound.wav").is_file());
+    fs::rename(s.path("out"), s.path("away")).unwrap();
+    s.run(&["look", "main", "0"]);
+    fs::rename(s.path("away"), s.path("out")).unwrap();
+    s.fail(&["look", "main", "9", "10"]);
+    s.fail(&["look", "other", "0"]);
     s.run(&["markers"]);
     let marks = s.json("out/markers.json");
     let clicks = marks["transients"].as_array().unwrap();
@@ -372,6 +403,11 @@ fn a_scene_shows_and_sounds_the_moment_it_names() {
     let loud = clicks.iter().map(|m| m["db"].as_f64().unwrap());
     assert!((loud.fold(-99., f64::max) + 7.9).abs() < 1., "{marks}");
     assert_eq!(marks["dark"], json!([{"start":9.0,"end":10.0}]));
+    s.save(
+        &json!({"changed":true, "source":p["source"], "size":p["size"], "words":[], "notes":[],
+        "scenes":p["scenes"], "versions":p["versions"]}),
+    );
+    assert!(s.fail(&["look", "main", "0"]).contains("render again"));
 }
 
 #[test]

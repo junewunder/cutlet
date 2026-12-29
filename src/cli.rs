@@ -54,6 +54,7 @@ const VIDEO: &[(&str, &[&str])] = &[
         "Check",
         &[
             "check",
+            "look",
             "repeats",
             "check-words",
             "privacy",
@@ -223,6 +224,15 @@ fn collect(mut factory: Factory, abouts: &mut Vec<(&'static str, &'static str)>)
         only(),
         Arg::new("take").long("take")
     );
+    add!(
+        "look",
+        "Save pictures and the sound of a moment in a finished version",
+        Arg::new("version").required(true),
+        Arg::new("start")
+            .required(true)
+            .help("Finished video seconds"),
+        Arg::new("end").help("Finished video seconds, otherwise 2 seconds on")
+    );
     add!("storyboard", "List visual directions and source intervals");
     add!("plan", "Validate the timeline and media");
     add!(
@@ -378,6 +388,14 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 value(m, "id"),
                 value(m, "status"),
                 value(m, "reason"),
+            );
+        }
+        "look" => {
+            return crate::look::look(
+                &p,
+                value(m, "version").unwrap(),
+                value(m, "start").unwrap().parse()?,
+                value(m, "end").map(str::parse).transpose()?,
             );
         }
         "script" => return crate::editing::script(p, value(m, "version").unwrap()),

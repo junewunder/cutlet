@@ -7,6 +7,7 @@ mod dialogue;
 mod editing;
 mod encode;
 mod isolate;
+mod look;
 mod made;
 mod media;
 mod pages;

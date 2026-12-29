@@ -222,6 +222,8 @@ The example tests use real encodes in a temporary repo. The source and output fo
 
 All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. Set CUTLET_TEST_WHISPER=small to include a real master transcription. Local Python workers handle Whisper, OCR, screen sync and temporal video matting.
 
+To examine one moment of a finished version without playing it, run `cutlet look main 12.5 15`. It saves up to six pictures named by time and scene, and the sound, under .cutlet/look. It prints their paths, the cuts in that range, how loud it is and what the transcript says there. Use `cutlet still` and `cutlet clip` for moments in a recording, and `cutlet focus` for a scene you have not rendered yet.
+
 Run `cutlet check` after a render to verify the input, master and join hashes without rewriting the files. The model reviewer can use `cutlet evidence` from another worktree sharing the same Git directory. Both commands require a successful render for the current edit. The `review` command prepares the browser screening and reuses cached renders. It starts no paid session.
 
 After a change, `cutlet needed-checks` names the checks its files call for. Run each with `cutlet run-check NAME`:

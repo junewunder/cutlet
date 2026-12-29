@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
-fn intended(p: &Project, timeline: &[Value]) -> Result<Vec<Value>> {
+pub fn intended(p: &Project, timeline: &[Value]) -> Result<Vec<Value>> {
     let mut words = Vec::new();
     for scene in timeline {
         let id = scene["id"].as_str().context("missing scene")?;
