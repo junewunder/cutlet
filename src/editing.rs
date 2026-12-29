@@ -15,6 +15,9 @@ pub struct DirectionNote {
 }
 
 impl DirectionNote {
+    pub fn start(&self) -> f64 {
+        self.start
+    }
     // Only suggest cutting an entire speech block when every word belongs
     // to an explicit address. Mixed blocks need a person or editor to split.
     pub fn covers(&self, words: &[Word]) -> bool {

@@ -15,6 +15,7 @@ mod project;
 mod qc;
 mod render;
 mod repeats;
+mod replay;
 mod screen;
 mod slices;
 mod ui;
@@ -69,7 +70,7 @@ fn main() -> ExitCode {
         .operator_check(judges(evidence_check(), EDIT))
         .operator_check(judges(
             code_check("rust", 2304),
-            &["tests/check.py", 
+            &["tests/check.py",
                 "src/**",
                 "tests/workflow.rs",
                 "Cargo.*",
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
         ))
         .operator_check(judges(
             code_check("lane", 2304),
-            &["tests/check.py", 
+            &["tests/check.py",
                 "src/main.rs",
                 "src/made.rs",
                 "src/cli.rs",
@@ -101,6 +102,19 @@ fn main() -> ExitCode {
                 "workers/privacy.py",
                 "tests/lane.py",
                 "Cargo.*",
+            ],
+        ))
+        .operator_check(judges(
+            RunCheck {
+                command: cutlet("replay"),
+                ..code_check("recordings", 512)
+            },
+            &[
+                "src/replay.rs",
+                "src/project.rs",
+                "src/editing.rs",
+                "src/media.rs",
+                "src/color.rs",
             ],
         ))
         .program("qc", qc)

@@ -375,6 +375,85 @@ fn a_scene_shows_and_sounds_the_moment_it_names() {
 }
 
 #[test]
+fn a_changed_cut_of_a_saved_recording_is_named_without_its_words() {
+    let s = Studio::new();
+    let made = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=320x240:d=9:r=30",
+        ])
+        .args(["-f", "lavfi", "-i"])
+        .arg("aevalsrc='0.3*sin(2*PI*300*t)*(lt(t,1)+between(t,4,6)+gt(t,8))':d=9")
+        .args(["-c:a", "pcm_s16le"])
+        .arg(s.path("take.mkv"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let words = |text: &str| {
+        let words = text
+            .split(' ')
+            .enumerate()
+            .map(|(i, w)| json!({"text":w,"start":4000+250*i,"end":4200+250*i}))
+            .collect::<Vec<_>>();
+        fs::write(s.path("words.json"), json!({"words":words}).to_string()).unwrap();
+    };
+    let replay = |args: &[&str]| {
+        let o = Command::new(BIN)
+            .current_dir(s.0.path())
+            .args(["replay", "--config", "list.json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let said = [o.stdout, o.stderr].concat();
+        (o.status.code().unwrap(), String::from_utf8(said).unwrap())
+    };
+    assert_eq!(replay(&[]).0, 75);
+    words("hey editor zebra closer here");
+    let list = json!({"one":{"source":s.path("take.mkv"),"words":s.path("words.json")}});
+    fs::write(s.path("list.json"), list.to_string()).unwrap();
+    // Nothing saved yet, so there is nothing to judge.
+    assert_eq!(replay(&[]).0, 75);
+    assert_eq!(replay(&["--save"]).0, 0);
+    let saved = s.json("list.json");
+    let expect = &saved["one"]["expect"];
+    assert_eq!(expect["requests"], json!([4.0]), "{saved}");
+    assert_eq!(expect["lost_words"], 0);
+    let (code, said) = replay(&[]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("zebra") && !saved.to_string().contains("zebra"));
+
+    // The same words, no longer addressed to an editor.
+    words("the tall zebra closer here");
+    let (code, said) = replay(&[]);
+    assert!(
+        code == 1 && said.contains("misses the spoken request at 4.0s"),
+        "{said}"
+    );
+    assert!(!said.contains("zebra"));
+    words("hey editor zebra closer here");
+    for (key, value, told) in [
+        ("kept_seconds", json!(9), "was 9.0s"),
+        ("lost_words", json!(2), "loses 0 spoken words, was 2"),
+        ("longest_pause_kept", json!(3), "the longest was 3.00s"),
+        ("colour", json!([0, 0, 0]), "was [0, 0, 0]"),
+    ] {
+        let mut changed = saved.clone();
+        changed["one"]["expect"][key] = value;
+        fs::write(s.path("list.json"), changed.to_string()).unwrap();
+        let (code, said) = replay(&[]);
+        assert!(code == 1 && said.contains(told), "{key}: {said}");
+    }
+    fs::write(s.path("list.json"), saved.to_string()).unwrap();
+    fs::remove_file(s.path("take.mkv")).unwrap();
+    let (code, said) = replay(&[]);
+    assert!(code == 75 && said.contains("not on this machine"), "{said}");
+}
+
+#[test]
 fn a_restart_after_a_few_words_is_a_repeat() {
     let s = Studio::new();
     let mut p = s.json("edit.json");

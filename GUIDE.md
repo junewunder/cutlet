@@ -231,7 +231,16 @@ After a change, `cutlet needed-checks` names the checks its files call for. Run 
 - `browser` refuses a web/dist that does not match its TypeScript, then uses the rough cut and screening pages in Chromium and compares everything they leave alone.
 - `lane` works scripted edits through a real lane with no model session. It needs Codex installed for its sandbox, and starts the local Whisper, matting and OCR workers.
 
+- `recordings` replays your own footage, described below.
 
 A check that lacks a tool names it and gives no verdict. The checks named plan, render and evidence judge only the video in this checkout.
+
+Generated clips miss what real speech does. To compare rough cuts of your own recordings after a change, list them in ~/.config/cutlet/recordings.json, outside the repository:
+
+```json
+{"morning-take": {"source": "/path/to/take.mkv", "words": "/path/to/words.json", "audio_track": 1}}
+```
+
+`cutlet replay --save` stores each one's kept time, spoken words lost to pauses, times of spoken requests, longest pause kept and average colour beside it. `cutlet run-check recordings` then names whatever changed. It uses the saved transcript, prints no words or paths, and gives no verdict when the list or a recording is absent. When a change is an improvement, save again.
 
 After changing web/*.ts, run `bunx -p typescript@5.9.3 tsc -p web` and commit web/dist alongside the TypeScript. Cargo embeds the generated scripts and HTML templates. No JS toolchain is required to build a checkout.

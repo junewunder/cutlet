@@ -52,7 +52,14 @@ const VIDEO: &[(&str, &[&str])] = &[
     ),
     (
         "Check",
-        &["check", "repeats", "check-words", "privacy", "evidence"],
+        &[
+            "check",
+            "repeats",
+            "check-words",
+            "privacy",
+            "evidence",
+            "replay",
+        ],
     ),
     ("Finish", &["review", "notes", "script", "release"]),
 ];
@@ -175,6 +182,15 @@ fn collect(mut factory: Factory, abouts: &mut Vec<(&'static str, &'static str)>)
         Arg::new("output").long("output").required(true)
     );
     add!(
+        "replay",
+        "Compare rough cuts of this machine's own recordings with saved results",
+        Arg::new("config")
+            .long("config")
+            .value_name("FILE")
+            .help("The list of recordings, otherwise ~/.config/cutlet/recordings.json"),
+        flag("save")
+    );
+    add!(
         "keep-media",
         "Keep media made in a linked work tree, so it lands with the edit",
         Arg::new("file").required(true)
@@ -293,6 +309,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
         "keep-media" => return crate::made::keep(value(m, "file").unwrap()),
         "activity" => return crate::screen::index(Path::new(value(m, "source").unwrap())),
         "demo" => return demo::generate(),
+        "replay" => return crate::replay::replay(value(m, "config"), m.get_flag("save")),
         "evidence" | "check" => {
             let report = render::evidence()?;
             if action == "evidence" {
