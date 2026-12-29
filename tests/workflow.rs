@@ -270,6 +270,7 @@ fn timed_import() {
     .unwrap();
     s.run(&["rough", "--words", "words.json"]);
     assert_eq!(s.json("out/rough.json")["words"][0]["start"], 0.25);
+    assert_eq!(s.json("out/rough.json")["words"][0]["end"], 0.7);
     fs::write(
         s.path("words.json"),
         r#"{"segments":[{"words":[{"word":" hello","start":0.25,"end":0.7}]}]}"#,
@@ -278,6 +279,122 @@ fn timed_import() {
     s.run(&["rough", "--words", "words.json", "--apply"]);
     assert_eq!(s.json("edit.json")["words"][0]["text"], "hello");
     assert!(s.path("out/before-rough.json").exists());
+}
+
+#[test]
+fn a_scene_shows_and_sounds_the_moment_it_names() {
+    let s = Studio::new();
+    // Every second has its own brightness and pitch. Black from 9 s, with a click at 9.5 s.
+    let sound = "aevalsrc='if(lt(t,9),0.2*sin(2*PI*(400+100*floor(t))*t),0.9*between(t,9.5,9.502))':s=48000:d=10";
+    let picture = "color=black:s=64x36:r=30:d=10,format=yuv420p,geq=lum='16+20*mod(floor(T)+1,10)':cb=128:cr=128";
+    for (file, args) in [
+        ("media/steps.mkv", ["-map", "0:v", "-map", "1:a"].as_slice()),
+        ("media/cover.mkv", ["-map", "0:v"].as_slice()),
+    ] {
+        assert!(
+            Command::new("ffmpeg")
+                .current_dir(s.0.path())
+                .args([
+                    "-v", "error", "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound
+                ])
+                .args(args)
+                .args(["-c:v", "ffv1", "-c:a", "pcm_s16le", file])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let mut p = s.json("edit.json");
+    let mut scene = p["scenes"]["a"].clone();
+    for (key, value) in [
+        ("zoom", json!(1)),
+        ("title", json!("")),
+        ("end", json!(7.8)),
+    ] {
+        scene[key] = value;
+    }
+    scene["start"] = json!(7);
+    let late = scene.clone();
+    scene["start"] = json!(3);
+    scene["end"] = json!(3.8);
+    let early = scene.clone();
+    scene["broll"] = json!({"path":"media/cover.mkv","start":5});
+    p["source"] = json!("media/steps.mkv");
+    p["size"] = json!([320, 240]);
+    p["words"] = json!([]);
+    p["scenes"] = json!({"late":late,"early":early,"covered":scene});
+    p["versions"] = json!({"main":["late","early","covered"]});
+    s.save(&p);
+    s.build();
+    for (i, (shown, heard)) in [(7, 7), (3, 3), (5, 3)].into_iter().enumerate() {
+        let at = (0.8 * i as f64 + 0.3).to_string();
+        let take = |args: &[&str]| {
+            Command::new("ffmpeg")
+                .args(["-v", "error", "-ss", &at, "-i"])
+                .arg(s.path("out/main.mp4"))
+                .args(args)
+                .arg("-")
+                .output()
+                .unwrap()
+                .stdout
+        };
+        let grey = take(&["-frames:v", "1", "-vf", "scale=2:2", "-f", "rawvideo"])[0];
+        assert!(
+            grey.abs_diff(16 + 20 * (shown + 1)) < 5,
+            "scene {i} shows {grey}"
+        );
+        let sound = take(&["-t", "0.25", "-ac", "1", "-ar", "48000", "-f", "s16le"]);
+        let sound = sound
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b) >= 0);
+        let cycles = sound
+            .collect::<Vec<_>>()
+            .windows(2)
+            .filter(|w| !w[0] && w[1])
+            .count();
+        let pitch = cycles as i32 * 4;
+        assert!(
+            (pitch - 400 - 100 * heard).abs() < 20,
+            "scene {i} sounds {pitch} Hz"
+        );
+    }
+    s.run(&["markers"]);
+    let marks = s.json("out/markers.json");
+    let clicks = marks["transients"].as_array().unwrap();
+    assert!(
+        clicks
+            .iter()
+            .any(|m| (m["at"].as_f64().unwrap() - 9.5).abs() < 0.02),
+        "{marks}"
+    );
+    let loud = clicks.iter().map(|m| m["db"].as_f64().unwrap());
+    assert!((loud.fold(-99., f64::max) + 7.9).abs() < 1., "{marks}");
+    assert_eq!(marks["dark"], json!([{"start":9.0,"end":10.0}]));
+}
+
+#[test]
+fn a_restart_after_a_few_words_is_a_repeat() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["body"]});
+    let say = |text: &str| {
+        text.split(' ')
+            .enumerate()
+            .map(|(i, w)| json!({"text":w,"start":8.05+0.15*i as f64,"end":8.15+0.15*i as f64}))
+            .collect::<Vec<_>>()
+    };
+    for (text, found) in [
+        ("open the file one two three four open the file", 1),
+        ("open the one two three four open the", 0),
+    ] {
+        p["words"] = json!(say(text));
+        s.save(&p);
+        s.run(&["repeats"]);
+        let hits = s.json(".cutlet/repeats.json");
+        assert_eq!(hits.as_array().unwrap().len(), found, "{text}: {hits}");
+    }
 }
 
 #[test]

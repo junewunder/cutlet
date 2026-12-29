@@ -126,6 +126,9 @@ def session(args):
         wf.job("focus", "a")
         if plan["all"]:
             wf.job("isolate", "person:0.5-1.5:320")
+            made = json.loads(shell("ffprobe -v error -count_packets -show_entries stream=width,height,pix_fmt,"
+                                    "nb_read_packets -of json media/person.mov").stdout)["streams"][0]
+            assert made == {"width": 320, "height": 180, "pix_fmt": "argb", "nb_read_packets": "30"}, made
             edit(lambda p: p["scenes"]["body"]["layers"].append(
                 {"path": "media/person.mov", "at": 0, "duration": 1, "width": 0.4, "x": 0.7, "y": 0.5}))
         checked, refused = wf.call("run_check", check="render", wait_seconds=300)
@@ -133,7 +136,10 @@ def session(args):
         if plan["all"]:
             wf.job("words")
             wf.job("privacy")
-            assert Path(".cutlet/words.json").is_file() and Path(".cutlet/privacy.json").is_file()
+            heard = json.loads(Path(".cutlet/words.json").read_text())["versions"]["main"]
+            assert heard["heard"] > heard["expected"] / 2, heard
+            assert not [d for d in heard["differences"] if d["kind"] == "timing"], heard
+            assert json.loads(Path(".cutlet/privacy.json").read_text())["versions"]["main"]["scan"]["samples"] > 0
     text, refused = wf.call("submit", outcome="done", report=f"scripted {turn}")
     assert not refused, text
 

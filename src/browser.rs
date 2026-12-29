@@ -320,3 +320,19 @@ impl<'a> Browser<'a> {
         Ok(STANDARD.decode(png["data"].as_str().context("missing page screenshot")?)?)
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_cannot_open_a_network_connection() {
+    let dial = |offline_first: bool| {
+        let mut cmd = Command::new("bash");
+        cmd.args(["-c", "exec 3<>/dev/tcp/127.0.0.1/1"]);
+        if offline_first {
+            // SAFETY: offline only makes system calls.
+            unsafe { cmd.pre_exec(offline) };
+        }
+        String::from_utf8(cmd.output().unwrap().stderr).unwrap()
+    };
+    assert!(dial(false).contains("refused"), "{}", dial(false));
+    assert!(dial(true).contains("Permission denied"), "{}", dial(true));
+}

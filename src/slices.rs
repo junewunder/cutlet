@@ -163,3 +163,11 @@ pub fn append(v: &mut Value, id: &str, offset: usize, slices: &[Slice]) {
         v["slices"].as_array_mut().unwrap().push(json!({"id":id,"layer":e.layer,"edge":e.edge,"longest_px":e.solid,"longest_run_px":e.longest,"frames":e.frames.len(),"frame_ranges":ranges}));
     }
 }
+
+#[test]
+fn contact_finds_the_longest_run_wherever_it_is() {
+    assert_eq!(
+        contact([255, 0, 200, 128, 255, 127, 255, 255].into_iter()),
+        (3, 6)
+    );
+}

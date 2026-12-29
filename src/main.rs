@@ -20,8 +20,8 @@ mod slices;
 mod ui;
 use std::process::ExitCode;
 use wf::{
-    Ask, Check, Codex, Cx, Factory, JobTarget, MustRunTests, Outcome, ReviewAsk, Reviewed, Run,
-    RunCheck, Said, SignedDuration, Stop, Unit, Verdict,
+    Ask, Check, Codex, Cx, Factory, JobTarget, MustRunTests, OperatorCheck, Outcome, ReviewAsk,
+    Reviewed, Run, RunCheck, Said, SignedDuration, Stop, Unit, Verdict,
 };
 
 fn main() -> ExitCode {
@@ -64,9 +64,45 @@ fn main() -> ExitCode {
         .operator_job(privacy())
         .requires("ffmpeg")
         .requires("ffprobe")
-        .operator_check(render())
-        .operator_check(plan())
-        .operator_check(evidence_check())
+        .operator_check(judges(render(), EDIT))
+        .operator_check(judges(plan(), EDIT))
+        .operator_check(judges(evidence_check(), EDIT))
+        .operator_check(judges(
+            code_check("rust", 2304),
+            &["tests/check.py", 
+                "src/**",
+                "tests/workflow.rs",
+                "Cargo.*",
+                "web/*.html",
+                "web/dist/**",
+                "examples/**",
+                "workers/privacy.py",
+            ],
+        ))
+        .operator_check(judges(
+            code_check("python", 1024),
+            &["tests/check.py", "workers/**", "tests/test_*.py"],
+        ))
+        .operator_check(judges(
+            code_check("browser", 2304),
+            &["tests/check.py", "web/**", "src/ui.rs", "tests/pages.py", "examples/**"],
+        ))
+        .operator_check(judges(
+            code_check("lane", 2304),
+            &["tests/check.py", 
+                "src/main.rs",
+                "src/made.rs",
+                "src/cli.rs",
+                "src/isolate.rs",
+                "src/dialogue.rs",
+                "src/privacy.rs",
+                "workers/matte.py",
+                "workers/transcribe.py",
+                "workers/privacy.py",
+                "tests/lane.py",
+                "Cargo.*",
+            ],
+        ))
         .program("qc", qc)
         .program("unit", edit)
         .main(wf::revision!())
@@ -154,6 +190,31 @@ fn privacy() -> Run {
 fn cutlet(command: &str) -> Vec<String> {
     let program = std::env::current_exe().expect("Cutlet executable");
     vec![program.to_string_lossy().into_owned(), command.into()]
+}
+
+// What a check says nothing about, it must not claim. An unscoped check counts
+// as covering every file.
+const EDIT: &[&str] = &["edit.json", "made.json", "pages/**"];
+fn judges(check: RunCheck, files: &[&str]) -> OperatorCheck {
+    OperatorCheck::from(check)
+        .covers(files.iter().copied())
+        .expect("valid paths")
+}
+
+// A first build peaks at 2.2 GB, more than the tests do. The lane's own jobs
+// reserve what they need themselves.
+fn code_check(name: &str, memory_mib: u64) -> RunCheck {
+    RunCheck {
+        name: name.into(),
+        command: vec!["python3".into(), "tests/check.py".into(), name.into()],
+        time_limit: SignedDuration::from_mins(20),
+        memory_max: None,
+        memory_needed: Some(memory_mib * 1024 * 1024),
+        slots: vec![],
+        keyed: None,
+        red_at_base: None,
+        must_run_tests: MustRunTests::OnATarget,
+    }
 }
 
 fn plan() -> RunCheck {

@@ -220,8 +220,18 @@ The example tests use real encodes in a temporary repo. The source and output fo
 
 ## Development
 
-All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. Set CUTLET_TEST_WHISPER=small to include a real master transcription. Run `python -m unittest discover -s tests` for worker tests. Local Python workers handle Whisper, OCR, screen sync and temporal video matting.
+All commands register on the same wfactory binary. The Rust modules under src/ own the timeline, FFmpeg orchestration, quality checks and review artifacts. The tests in tests/workflow.rs run the CLI in temporary repositories. Set CUTLET_TEST_WHISPER=small to include a real master transcription. Local Python workers handle Whisper, OCR, screen sync and temporal video matting.
 
 Run `cutlet check` after a render to verify the input, master and join hashes without rewriting the files. The model reviewer can use `cutlet evidence` from another worktree sharing the same Git directory. Both commands require a successful render for the current edit. The `review` command prepares the browser screening and reuses cached renders. It starts no paid session.
+
+After a change, `cutlet needed-checks` names the checks its files call for. Run each with `cutlet run-check NAME`:
+
+- `rust` runs the unit tests and tests/workflow.rs.
+- `python` runs the worker tests, with stand-ins for OBS and the models.
+- `browser` refuses a web/dist that does not match its TypeScript, then uses the rough cut and screening pages in Chromium and compares everything they leave alone.
+- `lane` works scripted edits through a real lane with no model session. It needs Codex installed for its sandbox, and starts the local Whisper, matting and OCR workers.
+
+
+A check that lacks a tool names it and gives no verdict. The checks named plan, render and evidence judge only the video in this checkout.
 
 After changing web/*.ts, run `bunx -p typescript@5.9.3 tsc -p web` and commit web/dist alongside the TypeScript. Cargo embeds the generated scripts and HTML templates. No JS toolchain is required to build a checkout.
