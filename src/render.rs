@@ -259,9 +259,11 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
         fs::create_dir_all(".cutlet")?;
         save(".cutlet/repeats.json", &editor_flags)?;
     }
+    report["requests"] = crate::editing::open(p, &report["versions"]);
     save(output.join("report.json"), &report)?;
     crate::ui::screening(&output.join("review.html"), &report)?;
     println!("{}", output.canonicalize()?.join("review.html").display());
+    crate::editing::remind(&report["requests"]);
     ensure!(!failed, "QC failed");
     if focus.is_none() {
         save(
@@ -274,12 +276,15 @@ pub fn build(p: &Project, focus: Option<&str>) -> Result<Value> {
 
 pub fn evidence() -> Result<Value> {
     let sha = fingerprint("edit.json")?;
-    let report: Value = serde_json::from_slice(
+    let mut report: Value = serde_json::from_slice(
         &fs::read(cache()?.join(format!("{sha}.review.json"))).context("render this edit first")?,
     )?;
     ensure!(report["edit"] == sha, "edit changed");
+    let mut p = Project::load()?;
+    crate::editing::scan(&mut p);
+    report["requests"] = crate::editing::open(&p, &report["versions"]);
     ensure!(
-        report["inputs"] == input_hashes(&Project::load()?)?,
+        report["inputs"] == input_hashes(&p)?,
         "source assets changed since render"
     );
     for v in report["versions"]

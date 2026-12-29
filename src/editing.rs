@@ -243,6 +243,57 @@ fn requests(words: &[Word]) -> Vec<(usize, usize)> {
     out
 }
 
+/// Spoken requests nobody has marked done or dismissed, and where each is still
+/// heard in a finished version.
+pub fn open(p: &Project, versions: &serde_json::Value) -> serde_json::Value {
+    p.directions
+        .iter()
+        .filter(|(_, n)| n.status == "pending")
+        .map(|(id, n)| {
+            let mut heard = serde_json::Map::new();
+            for (version, v) in versions.as_object().into_iter().flatten() {
+                for row in v["timeline"].as_array().into_iter().flatten() {
+                    let Some(s) = row["id"].as_str().and_then(|id| p.scenes.get(id)) else {
+                        continue;
+                    };
+                    if s.take.as_deref().unwrap_or("original") == n.take
+                        && (s.start..s.end).contains(&n.start)
+                        && let Some(at) = row["at"].as_f64()
+                    {
+                        heard.insert(version.clone(), (at + n.start - s.start).into());
+                    }
+                }
+            }
+            serde_json::json!({"id":id,"take":n.take,"start":n.start,"text":n.text,"heard":heard})
+        })
+        .collect()
+}
+
+/// Say what is still asked for. It never fails a render: the answer may be no.
+pub fn remind(open: &serde_json::Value) {
+    let Some(open) = open.as_array().filter(|open| !open.is_empty()) else {
+        return;
+    };
+    println!(
+        "{} spoken request{} still open. Settle each with cutlet directions ID --status done or dismissed --reason WHY",
+        open.len(),
+        if open.len() == 1 { " is" } else { "s are" }
+    );
+    for n in open {
+        let heard = n["heard"].as_object().into_iter().flatten();
+        let heard = heard
+            .map(|(version, at)| format!(", heard in {version} at {:.2}s", at.as_f64().unwrap()))
+            .collect::<String>();
+        println!(
+            "  {} at {:.2}s of {}{heard}: {}",
+            n["id"].as_str().unwrap_or_default(),
+            n["start"].as_f64().unwrap_or_default(),
+            n["take"].as_str().unwrap_or_default(),
+            n["text"].as_str().unwrap_or_default()
+        );
+    }
+}
+
 /// Phrase matching misses requests, so an empty list must never read as "none".
 pub fn summarize(notes: &BTreeMap<String, DirectionNote>, timed: bool) {
     if !timed {

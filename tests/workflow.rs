@@ -684,6 +684,68 @@ fn spoken_request_survives_skipped_scene_and_recut() {
 }
 
 #[test]
+fn open_requests_are_told_and_never_block() {
+    let s = Studio::new();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["a","body"]});
+    let ask = |start: f64, text: &str| json!({"take":"original","start":start,"end":start+0.4,"text":text,"status":"pending","resolution":""});
+    p["directions"] = json!({"x-1":ask(8.5,"Zoom in here"),"x-2":ask(3.2,"Add music")});
+    s.save(&p);
+    let told = |said: &str, music: bool| {
+        assert_eq!(
+            said.contains("x-2 at 3.20s of original: Add music"),
+            music,
+            "{said}"
+        );
+        assert!(
+            said.contains(if music {
+                "2 spoken requests are still open"
+            } else {
+                "1 spoken request is still open"
+            }),
+            "{said}"
+        );
+    };
+    told(&s.run(&["plan"]), true);
+    let said = s.run(&["render"]);
+    told(&said, true);
+    // Scene a lasts 2.85 s, rounded to frames, and body starts at 8 s.
+    assert!(
+        said.contains("x-1 at 8.50s of original, heard in main at 3.37s: Zoom in here"),
+        "{said}"
+    );
+    let open = s.json("out/report.json")["requests"].clone();
+    assert_eq!(open.as_array().unwrap().len(), 2);
+    assert_eq!(open[1]["heard"], json!({}));
+    assert!(
+        fs::read_to_string(s.path("out/review.html"))
+            .unwrap()
+            .contains("Add music")
+    );
+    told(&s.run(&["check"]), true);
+    s.run(&[
+        "directions",
+        "x-2",
+        "--status",
+        "dismissed",
+        "--reason",
+        "No licence",
+    ]);
+    told(&s.run(&["render"]), false);
+    told(&s.run(&["check"]), false);
+    s.run(&[
+        "directions",
+        "x-1",
+        "--status",
+        "done",
+        "--reason",
+        "Zoomed",
+    ]);
+    assert!(!s.run(&["render"]).contains("still open"));
+    assert_eq!(s.json("out/report.json")["requests"], json!([]));
+}
+
+#[test]
 fn reshoot_preserves_original_and_renders_other_camera() {
     let s = Studio::new();
     let before = s.json("edit.json");

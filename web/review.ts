@@ -18,6 +18,12 @@
   interface Report {
     versions: Record<string, Version>;
     scenes: Record<string, { intent: string }>;
+    requests?: {
+      take: string;
+      start: number;
+      text: string;
+      heard: Record<string, number>;
+    }[];
   }
   const report: Report = JSON.parse(
     document.getElementById("data")!.textContent!,
@@ -73,6 +79,21 @@
       ...v.errors,
       ...info,
     ].join("\n");
+    const open = report.requests ?? [];
+    $("#requests").hidden = !open.length;
+    $("#requests div").replaceChildren(
+      ...open.map((r) => {
+        const at = r.heard[select.value],
+          line = document.createElement(at === undefined ? "p" : "button");
+        line.textContent =
+          (at === undefined
+            ? "Not in this version"
+            : "Heard at " + at.toFixed(2) + "s") +
+          " · " + r.take + " " + r.start.toFixed(2) + "s   " + r.text;
+        if (at !== undefined) line.onclick = () => jump(at);
+        return line;
+      }),
+    );
     $("aside").replaceChildren();
     v.timeline.forEach((s, i) => {
       row(

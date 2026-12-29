@@ -96,6 +96,13 @@ def screening(page):
         assert page.locator("video").get_attribute("src").split("?")[0] == f"{name}.mp4"
         told = page.locator("#qc").inner_text()
         assert f"{version['frames']} frames" in told and version["lufs"] in told, told
+        body = next(b["at"] for b in version["timeline"] if b["id"] == "body")
+        requests = page.locator("#requests div > *").all_inner_texts()
+        assert len(requests) == 2 and "Zoom in here" in requests[0] and "Add music" in requests[1], requests
+        assert f"Heard at {body + 1:.2f}s" in requests[0] and "Not in this version" in requests[1], requests
+    page.locator("#requests button").click()
+    page.wait_for_function("t => { const v = document.querySelector('video');"
+                           " return !v.paused && v.currentTime > t && v.currentTime < t + 1 }", arg=body + 1)
     beat = version["timeline"][1]
     page.locator("aside button", has_text=f"/   {beat['id']}   ").click()
     page.wait_for_function("t => { const v = document.querySelector('video');"
@@ -114,7 +121,12 @@ def main(cutlet, chromium):
     with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as made, sync_playwright() as pw:
         made = Path(made)
         subprocess.run(["git", "init", "-q"], cwd=made, check=True)
-        shutil.copy(ROOT / "examples/demo.json", made / "edit.json")
+        edit = json.loads((ROOT / "examples/demo.json").read_text())
+        ask = lambda start, text, status="pending": dict(
+            take="original", start=start, end=start + 0.5, text=text, status=status, resolution="")
+        # Scene body plays 8 to 10.16 s in both versions. Second 3 is cut from both.
+        edit["directions"] = {"x-1": ask(9, "Zoom in here"), "x-2": ask(3, "Add music"), "x-3": ask(9.5, "Cut it", "done")}
+        (made / "edit.json").write_text(json.dumps(edit))
         for command in ["demo", "player", "review"]:
             subprocess.run([cutlet, command], cwd=made, check=True, stdout=subprocess.DEVNULL)
         chrome = pw.chromium.launch(executable_path=shutil.which(chromium))

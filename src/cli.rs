@@ -316,6 +316,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 println!("Verified edited sources, masters and join clips");
+                crate::editing::remind(&report["requests"]);
             }
             return Ok(());
         }
@@ -514,6 +515,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 p.scenes.len(),
                 p.versions.len()
             );
+            crate::editing::remind(&crate::editing::open(&p, &serde_json::Value::Null));
         }
         "storyboard" => {
             p.validate()?;
