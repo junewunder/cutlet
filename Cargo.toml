@@ -13,6 +13,7 @@ tempfile = "3"
 fontdue = "0.9"
 png = "0.18"
 wf = { git = "https://github.com/junewunder/wfactory", rev = "66ddaba8dc41c54377121066a049b0dca4f4d0de" }
+lane = { git = "https://github.com/junewunder/wfactory", rev = "66ddaba8dc41c54377121066a049b0dca4f4d0de" }
 base64 = "0.22"
 libc = "0.2"
 percent-encoding = "2"

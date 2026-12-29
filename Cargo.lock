@@ -303,6 +303,7 @@ dependencies = [
  "clap",
  "fontdue",
  "getrandom",
+ "lane",
  "libc",
  "percent-encoding",
  "png",

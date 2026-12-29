@@ -21,6 +21,7 @@ mod screen;
 mod serve;
 mod slices;
 mod ui;
+mod worker;
 use std::process::ExitCode;
 use wf::{
     Ask, Check, Codex, Cx, Factory, JobTarget, MustRunTests, OperatorCheck, Outcome, ReviewAsk,
@@ -35,7 +36,7 @@ fn main() -> ExitCode {
     cli::register(Factory::new("cutlet"))
         .built_from("Cargo.toml", env!("CARGO_BIN_NAME"))
         .env("CUTLET_MODEL", &model)
-        .worker(Codex::new(&model))
+        .worker(worker::Watching(Codex::new(&model)))
         .remote("edits", "main")
         .requires("fc-match")
         .operator_job(focus())
@@ -94,6 +95,7 @@ fn main() -> ExitCode {
             code_check("lane", 2304),
             &["tests/check.py",
                 "src/main.rs",
+                "src/worker.rs",
                 "src/made.rs",
                 "src/cli.rs",
                 "src/isolate.rs",

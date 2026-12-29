@@ -87,6 +87,10 @@ def session(args):
     with (here / "prompts").open("a") as prompts:
         prompts.write(json.dumps(args[-1]) + "\n")
     print(json.dumps({"type": "thread.started", "thread_id": f"scripted-{os.getpid()}"}), flush=True)
+    # The one app a session gets is the one that can watch and listen to the cut.
+    apps = [args[i + 1] for i, a in enumerate(args) if a == "-c" and args[i + 1].startswith("apps.")]
+    assert "--enable apps" in " ".join(args[:-1]) and "apps._default.enabled=false" in apps \
+        and [a.split(".")[1] for a in apps if a.endswith("enabled=true")] == ["connector_openai_video_tool"], args
     wf = Harness(args)
     reviewing = "pass" in wf.tools["submit"]["inputSchema"]["properties"]["outcome"]["enum"]
     turn = "review" if reviewing else plan["turns"].pop(0)
