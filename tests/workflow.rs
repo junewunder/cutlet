@@ -1514,3 +1514,174 @@ fn help_leads_with_video_and_output_can_be_cut_short() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+const RED: [u8; 3] = [0xc8, 0x3c, 0x28];
+const FORMAT: &str = "yuv420p, tv, bt709, bt709, bt709";
+fn red(s: &Studio, file: &str, size: &str, args: &[&str]) {
+    assert!(
+        Command::new("ffmpeg")
+            .current_dir(s.0.path())
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("color=0xC83C28:s={size}:r=30:d=2,format=gbrp"))
+            .args(["-f", "lavfi", "-i", "sine=d=2"])
+            .args(args)
+            .arg(file)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+/// One second of the test card, then one second of the scene under test.
+fn after_card(s: &Studio) -> Value {
+    let mut p = screen_fixture(s);
+    let mut plain = p["scenes"]["a"].clone();
+    plain["moves"] = json!([]);
+    plain["broll"] = Value::Null;
+    plain["zoom"] = json!(1);
+    plain.as_object_mut().unwrap().remove("target");
+    plain["start"] = json!(0);
+    plain["end"] = json!(1);
+    p["scenes"] = json!({"card":plain,"b":plain});
+    p["versions"] = json!({"main":["card","b"]});
+    p
+}
+
+#[test]
+fn every_input_becomes_the_same_bt709_picture() {
+    let s = Studio::new();
+    let mut p = after_card(&s);
+    red(&s, "red.jpg", "1280x720", &["-frames:v", "1"]);
+    red(&s, "red.png", "1280x720", &["-frames:v", "1"]);
+    let looped = Command::new("ffmpeg")
+        .current_dir(s.0.path())
+        .args(["-loglevel", "error", "-loop", "1", "-i", "red.jpg"])
+        .args(["-f", "lavfi", "-i", "sine=d=2", "-t", "2"])
+        .args(["-r", "30", "-pix_fmt", "yuvj420p", "jpeg.mp4"])
+        .status();
+    assert!(looped.unwrap().success());
+    // Untagged video as players show it: by size.
+    let untagged = |matrix: &str| {
+        format!(
+            "scale=out_color_matrix={matrix}:out_range=tv,format=yuv420p,setparams=colorspace=unknown:range=unknown"
+        )
+    };
+    red(&s, "hd.mp4", "1280x720", &["-vf", &untagged("bt709")]);
+    red(&s, "sd.mp4", "640x360", &["-vf", &untagged("bt601")]);
+
+    let timed = json!({"at":0,"duration":1,"x":0.5,"y":0.5,"width":1});
+    let mut cases = vec![];
+    for file in ["red.jpg", "red.png"] {
+        cases.push((file, "art", json!(file)));
+        cases.push((
+            file,
+            "slide",
+            json!({"path":file,"at":0,"duration":1,"width":1,"y":0.5,"direction":"right"}),
+        ));
+    }
+    for file in ["jpeg.mp4", "hd.mp4", "sd.mp4"] {
+        cases.push((file, "broll", json!({"path":file})));
+        let mut layer = timed.clone();
+        layer["path"] = json!(file);
+        cases.push((file, "layers", json!([layer])));
+    }
+    let plain = p["scenes"]["b"].clone();
+    for (file, role, value) in cases {
+        // Mixed with an ordinary scene, then alone, where nothing else can object.
+        p["scenes"]["b"] = plain.clone();
+        p["scenes"]["b"][role] = value;
+        for order in [json!(["card", "b"]), json!(["b"])] {
+            let alone = order.as_array().unwrap().len() == 1;
+            p["versions"]["main"] = order;
+            s.save(&p);
+            s.build();
+            assert_bt709(s.path("out/main.mp4"));
+            let seen = center(&s, if alone { "0.5" } else { "1.5" });
+            assert!(
+                seen.iter().zip(RED).all(|(a, b)| a.abs_diff(b) <= 5),
+                "{file} as {role} shows {seen:?}, not {RED:?}"
+            );
+        }
+    }
+    // The recording itself, its proxy and standalone clips.
+    p["scenes"]["b"] = plain;
+    p["source"] = json!("jpeg.mp4");
+    p["versions"]["main"] = json!(["b"]);
+    s.save(&p);
+    s.build();
+    assert!(
+        center(&s, "0.5")
+            .iter()
+            .zip(RED)
+            .all(|(a, b)| a.abs_diff(b) <= 5)
+    );
+    s.run(&["player"]);
+    s.run(&["clip", "jpeg", "0", "1", "--only", "camera"]);
+    for file in ["main.mp4", "source.mp4", "clips/jpeg.camera.mp4"] {
+        assert_bt709(s.path("out").join(file));
+    }
+}
+
+#[test]
+fn wrong_colour_names_the_scene_and_old_renders_are_refused() {
+    use sha2::{Digest, Sha256};
+    let s = Studio::new();
+    let p = after_card(&s);
+    s.save(&p);
+    let report = s.build();
+    s.run(&["check"]);
+    // Stand in for what an older renderer left in the cache, bytes and stamps alike.
+    let old = |path: &Path| {
+        let made = path.with_extension("old.mov");
+        assert!(
+            Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-i"])
+                .arg(path)
+                .args(["-c:a", "copy", "-vf"])
+                .arg("scale=out_range=pc:out_color_matrix=bt470bg,format=yuvj420p,setparams=range=pc:colorspace=bt470bg")
+                .args(["-pix_fmt", "yuvj420p", "-f", "mov"])
+                .arg(&made)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::rename(made, path).unwrap();
+        let sha = format!("{:x}", Sha256::digest(fs::read(path).unwrap()));
+        fs::write(path.with_extension("sha256"), &sha).unwrap();
+        sha
+    };
+    let master = PathBuf::from(report["versions"]["main"]["master"].as_str().unwrap());
+    let sha = old(&master);
+    let kept = fs::read_dir(master.parent().unwrap())
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|f| f.to_string_lossy().ends_with(".review.json"))
+        .unwrap();
+    let mut earlier = report.clone();
+    earlier["versions"]["main"]["sha256"] = json!(sha);
+    fs::write(&kept, earlier.to_string()).unwrap();
+    fs::remove_file(s.path("out/main.mp4")).unwrap();
+    let log = s.fail(&["check"]);
+    assert!(
+        log.contains("render again") && log.contains("scene card"),
+        "{log}"
+    );
+
+    // Both scenes share a cut, so give b its own before spoiling only that one.
+    let mut p = p;
+    p["scenes"]["b"]["start"] = json!(0.5);
+    p["scenes"]["b"]["end"] = json!(1.5);
+    s.save(&p);
+    let report = s.build();
+    old(Path::new(report["scenes"]["b"]["clip"].as_str().unwrap()));
+    let master = PathBuf::from(report["versions"]["main"]["master"].as_str().unwrap());
+    fs::remove_file(&master).unwrap();
+    let log = s.fail(&["render"]);
+    assert!(
+        log.contains(&format!("scene b is yuvj420p, pc, bt470bg")),
+        "{log}"
+    );
+    assert!(
+        !log.contains("scene card is") && log.contains(FORMAT),
+        "{log}"
+    );
+}

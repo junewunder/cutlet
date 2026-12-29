@@ -58,6 +58,71 @@ pub fn loudness(file: &Path) -> Result<Value> {
         .context("missing measurement")??)
 }
 
+/// Say which scenes of a finished master are not in Cutlet's one colour format.
+/// Every scene starts on a keyframe, so reading those covers each one.
+pub fn colours(path: &Path, timeline: &[Value]) -> Result<Vec<String>> {
+    const KEYS: [&str; 5] = [
+        "pix_fmt",
+        "color_range",
+        "color_space",
+        "color_primaries",
+        "color_transfer",
+    ];
+    let want = [crate::color::PIXELS, "tv", "bt709", "bt709", "bt709"].join(", ");
+    let seen: Value = serde_json::from_slice(&run(Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-skip_frame",
+            "nokey",
+        ])
+        .args(["-show_entries"])
+        .arg(format!(
+            "stream={0}:frame=best_effort_timestamp_time,{0}",
+            KEYS.join(",")
+        ))
+        .args(["-of", "json"])
+        .arg(path))?)?;
+    let has = |v: &Value| KEYS.map(|k| v[k].as_str().unwrap_or("unknown")).join(", ");
+    let mut wrong = std::collections::BTreeMap::new();
+    let mut starts = std::collections::BTreeSet::new();
+    for frame in seen["frames"].as_array().context("no decoded frames")? {
+        let at = frame["best_effort_timestamp_time"]
+            .as_str()
+            .context("frame time")?
+            .parse::<f64>()?;
+        let n = (at * 30.).round() as u64;
+        let Some(row) = timeline
+            .iter()
+            .rev()
+            .find(|r| r["frame"].as_u64() <= Some(n))
+        else {
+            continue;
+        };
+        let id = row["id"].as_str().context("scene ID")?;
+        starts.extend((row["frame"] == n).then_some(id));
+        if has(frame) != want {
+            wrong.entry(id).or_insert(has(frame));
+        }
+    }
+    let mut errors = vec![];
+    let file = has(&seen["streams"][0]);
+    if file != want {
+        errors.push(format!("the file is tagged {file}, expected {want}"));
+    }
+    for row in timeline {
+        let id = row["id"].as_str().context("scene ID")?;
+        if let Some(found) = wrong.get(id) {
+            errors.push(format!("scene {id} is {found}, expected {want}"));
+        } else if !starts.contains(id) {
+            errors.push(format!("scene {id} has no readable first frame"));
+        }
+    }
+    Ok(errors)
+}
+
 pub fn inspect(
     path: &Path,
     project: &crate::project::Project,
@@ -100,6 +165,7 @@ pub fn inspect(
     {
         errors.push("audio drift >50ms".into())
     }
+    errors.extend(colours(path, timeline)?);
     let gray = thumbnails(path)?;
     ensure!(gray.len() == frames * 960, "decoded frame count mismatch");
     for (clip, row) in clips.iter().zip(timeline) {

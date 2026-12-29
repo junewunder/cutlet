@@ -47,7 +47,7 @@ pub fn player(p: &Project) -> Result<()> {
                         "-movflags",
                         "+faststart",
                     ])
-                    .args(crate::color::TAGS.into_iter().filter(|_| !color.is_empty()))
+                    .args(crate::color::TAGS)
                     .arg(&proxy))?;
                 write(&stamp, sha)?;
             }

@@ -112,7 +112,9 @@ English transcription supports `cutlet transcribe --model medium.en --verbatim -
 
 ### Direct a scene
 
-Cutlet converts tagged HLG and PQ inputs to BT.709 before framing and compositing, including proxies and new isolates. It uses zscale and tonemap on PATH or in /usr/bin/ffmpeg to build a colour table at 200 nits. The decoding FFmpeg needs lut3d. Untagged and SDR inputs bypass conversion. Existing cut-outs retain their original colours.
+Cutlet converts tagged HLG and PQ inputs to BT.709 before framing and compositing, including proxies and new isolates. It uses zscale and tonemap on PATH or in /usr/bin/ffmpeg to build a colour table at 200 nits. The decoding FFmpeg needs lut3d. Existing cut-outs retain their original colours.
+
+Every scene and master is 8-bit 4:2:0, limited range, BT.709, whatever went in. JPEGs and clips made from them, which are full range with another matrix, are converted by the way they are tagged. Video without tags is read the way players read it: BT.709 from 1280 pixels wide or above 576 high, BT.601 below. The render fails and names the scene if a finished master holds anything else. Renders from before this check fail `cutlet check` until you render again.
 
 The edit stores half-open source ranges in seconds. One A-roll recording can contain many takes. Each version lists unique scene IDs in playback order. Copy a version, replace the first ID and reuse the same body. Add as many versions as needed. The included question and direct cuts demonstrate this. A shared scene changes everywhere. Duplicate it with a new ID for a version-specific change.
 

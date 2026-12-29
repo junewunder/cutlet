@@ -288,6 +288,16 @@ pub fn evidence() -> Result<Value> {
             v["sha256"] == fingerprint(v["master"].as_str().context("missing master")?)?,
             "master changed"
         );
+        // A report can outlive the renderer that made it.
+        let colours = qc::colours(
+            Path::new(v["master"].as_str().unwrap()),
+            v["timeline"].as_array().context("missing timeline")?,
+        )?;
+        ensure!(
+            colours.is_empty(),
+            "wrong colour format, render again: {}",
+            colours.join("; ")
+        );
         let local = Path::new(v["file"].as_str().context("missing filename")?);
         if local.is_file() && local.parent() == Path::new("out").canonicalize().ok().as_deref() {
             ensure!(v["sha256"] == fingerprint(local)?, "local master changed");

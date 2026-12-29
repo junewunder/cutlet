@@ -108,11 +108,7 @@ pub fn isolate(source: &Path, start: f64, end: f64, width: u32, output: &Path) -
             "-pix_fmt",
             "argb",
         ])
-        .args(
-            ["-vf", crate::color::SET, "-movflags", "+write_colr"]
-                .into_iter()
-                .filter(|_| !color.is_empty()),
-        )
+        .args(["-vf", crate::color::SET, "-movflags", "+write_colr"])
         .arg(tmp.path())
         .stdin(matte.stdout.take().unwrap())
         .status()?;

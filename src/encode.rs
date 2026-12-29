@@ -120,7 +120,8 @@ pub fn scene(
         cmd.arg("-i").arg(art);
         index += 1;
         filters.push(format!(
-            "[{index}:v]scale={w}:{h}[art];[v{}][art]overlay[v{index}]",
+            "[{index}:v]{}format=rgba,scale={w}:{h}[art];[v{}][art]overlay[v{index}]",
+            colors.layer[art],
             index - 1
         ));
     }
@@ -169,7 +170,7 @@ pub fn scene(
             Direction::Right => format!("-w+(W+w)*{progress}"),
             Direction::Left => format!("W-(W+w)*{progress}"),
         };
-        filters.push(format!("[{index}:v]format=rgba,scale={width}:-1[slide];[v{}][slide]overlay=x='{x}':y='(H-h)*{}':eval=frame:enable='between(t,{},{})'[v{index}]",index-1,slide.y,slide.at,slide.at+slide.duration));
+        filters.push(format!("[{index}:v]{}format=rgba,scale={width}:-1[slide];[v{}][slide]overlay=x='{x}':y='(H-h)*{}':eval=frame:enable='between(t,{},{})'[v{index}]",colors.layer[&slide.path],index-1,slide.y,slide.at,slide.at+slide.duration));
     }
     let mut cards = p
         .cues(s)
@@ -198,11 +199,16 @@ pub fn scene(
     } else {
         "[voice]"
     };
-    if !colors.key.is_empty() {
-        filters.push(format!("[v{index}]{}[v{}]", crate::color::SET, index + 1));
-        index += 1;
-        cmd.args(crate::color::TAGS);
-    }
+    // The inputs already match. This holds the output there whatever format the
+    // overlays agreed on between themselves.
+    filters.push(format!(
+        "[v{index}]scale=out_color_matrix=bt709:out_range=tv,format={},{}[v{}]",
+        crate::color::PIXELS,
+        crate::color::SET,
+        index + 1
+    ));
+    index += 1;
+    cmd.args(crate::color::TAGS);
     run(cmd
         .args([
             "-filter_complex",
@@ -222,7 +228,7 @@ pub fn scene(
             "-crf",
             "17",
             "-pix_fmt",
-            "yuv420p",
+            crate::color::PIXELS,
         ])
         .arg(dest))?;
     Ok(())

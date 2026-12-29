@@ -146,8 +146,9 @@ impl Cut<'_> {
                 "-crf",
                 "18",
                 "-pix_fmt",
-                "yuv420p",
+                crate::color::PIXELS,
             ])
+            .args(crate::color::TAGS)
             .arg(&raw))?;
         // The same loudness and peak target as a rendered master.
         let file = work.join(format!("{}.{}.mp4", self.name, p.label));
