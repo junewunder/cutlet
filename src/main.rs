@@ -88,7 +88,7 @@ fn main() -> ExitCode {
         ))
         .operator_check(judges(
             code_check("browser", 2304),
-            &["tests/check.py", "web/**", "src/ui.rs", "tests/pages.py", "examples/**"],
+            &["tests/check.py", "web/**", "src/ui.rs", "src/serve.rs", "src/project.rs", "tests/waveform.py", "tests/pages.py", "examples/**"],
         ))
         .operator_check(judges(
             code_check("lane", 2304),

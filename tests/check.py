@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BROWSERS = ["chromium-browser", "chromium", "google-chrome", "google-chrome-stable"]
 PLAYWRIGHT = ["uv", "run", "--no-project", "--with", "playwright==1.66.1", "python"]
 UNIT = ["uv", "run", "--no-project", "--with", "numpy", "--with", "websockets>=15,<17", "python"]
-PAGES = ["tests/pages.py"]
+PAGES = ["tests/pages.py", "tests/waveform.py"]
 TSC = ["bunx", "-p", "typescript@5.9.3", "tsc"]
 
 
