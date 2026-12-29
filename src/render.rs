@@ -24,14 +24,17 @@ fn input_hashes(p: &Project) -> Result<Value> {
     }
     let mut hashes = serde_json::Map::new();
     for file in files {
-        hashes.insert(
-            file.to_string_lossy().into_owned(),
-            json!(if crate::pages::html(file) {
-                crate::pages::fingerprint_page(file)?
-            } else {
-                fingerprint(file)?
-            }),
+        let sha = if crate::pages::html(file) {
+            crate::pages::fingerprint_page(file)?
+        } else {
+            fingerprint(file)?
+        };
+        ensure!(
+            crate::made::expected(file)?.is_none_or(|kept| kept == sha),
+            "{} changed since it was kept. Make it again and run cutlet keep-media",
+            file.display()
         );
+        hashes.insert(file.to_string_lossy().into_owned(), json!(sha));
     }
     Ok(Value::Object(hashes))
 }

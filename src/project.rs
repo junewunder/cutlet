@@ -198,30 +198,29 @@ impl Project {
     pub fn load() -> Result<Self> {
         let mut p: Self =
             serde_json::from_slice(&fs::read("edit.json").context("run cutlet init first")?)?;
-        let dir = root()?;
-        let base = dir.parent().context("missing main checkout")?;
-        p.source = base.join(&p.source);
-        p.screen = p.screen.map(|s| base.join(s));
+        let places = crate::made::Places::find()?;
+        p.source = places.resolve(&p.source);
+        p.screen = p.screen.map(|s| places.resolve(&s));
         for take in p.takes.values_mut() {
-            take.source = base.join(&take.source);
+            take.source = places.resolve(&take.source);
         }
         if let Some(b) = &mut p.bed {
-            b.path = base.join(&b.path)
+            b.path = places.resolve(&b.path)
         }
         for s in p.scenes.values_mut() {
             for layer in &mut s.layers {
                 if !crate::pages::html(&layer.path) {
-                    layer.path = base.join(&layer.path)
+                    layer.path = places.resolve(&layer.path)
                 }
             }
             if let Some(a) = &mut s.slide {
-                a.path = base.join(&a.path)
+                a.path = places.resolve(&a.path)
             }
             if let Some(a) = &mut s.art {
-                *a = base.join(&*a)
+                *a = places.resolve(a)
             }
             for a in [&mut s.broll, &mut s.sfx].into_iter().flatten() {
-                a.path = base.join(&a.path)
+                a.path = places.resolve(&a.path)
             }
         }
         Ok(p)
@@ -234,7 +233,25 @@ impl Project {
             (&self.source, self.audio_track, &self.words)
         }
     }
+    /// Every media file the project names, whether or not its scene is kept.
+    fn media(&self) -> impl Iterator<Item = &PathBuf> {
+        let scenes = self.scenes.values().flat_map(|s| {
+            let layers = s.layers.iter().map(|l| &l.path);
+            let inserts = s.broll.iter().chain(&s.sfx).map(|a| &a.path);
+            layers
+                .filter(|path| !crate::pages::html(path))
+                .chain(&s.art)
+                .chain(s.slide.iter().map(|a| &a.path))
+                .chain(inserts)
+        });
+        std::iter::once(&self.source)
+            .chain(&self.screen)
+            .chain(self.takes.values().map(|t| &t.source))
+            .chain(self.bed.iter().map(|b| &b.path))
+            .chain(scenes)
+    }
     pub fn validate(&self) -> Result<f64> {
+        crate::made::Places::find()?.check(self.media())?;
         self.sound()?;
         ensure!(
             self.size

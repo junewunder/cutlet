@@ -1685,3 +1685,114 @@ fn wrong_colour_names_the_scene_and_old_renders_are_refused() {
         "{log}"
     );
 }
+
+#[test]
+fn media_made_in_a_linked_tree_is_kept_checked_and_lands() {
+    let s = Studio::new();
+    let git = |folder: &Path, args: &[&str]| {
+        let done = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?} {done:?}");
+    };
+    let root = s.0.path().to_owned();
+    fs::write(s.path(".gitignore"), "media/\nout/\n.cutlet/\ntree/\n").unwrap();
+    let mut p = s.json("edit.json");
+    p["versions"] = json!({"main":["a","body"]});
+    s.save(&p);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "start"]);
+    git(&root, &["worktree", "add", "-q", "tree", "-b", "edit"]);
+    let tree = root.join("tree");
+    let run = |args: &[&str], expect: bool| {
+        let o = Command::new(BIN)
+            .args(args)
+            .current_dir(&tree)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+        assert_eq!(o.status.success(), expect, "{args:?} {log}");
+        log
+    };
+    let picture = |colour: &str, file: &str| {
+        fs::create_dir_all(tree.join("media")).unwrap();
+        let made = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("color={colour}:s=64x64"))
+            .args(["-frames:v", "1"])
+            .arg(tree.join(file))
+            .status();
+        assert!(made.unwrap().success());
+    };
+
+    picture("red", "media/card.png");
+    p["scenes"]["a"]["art"] = json!("media/card.png");
+    fs::write(tree.join("edit.json"), p.to_string()).unwrap();
+    for command in [&["plan"][..], &["render"]] {
+        let log = run(command, false);
+        assert!(
+            log.contains("only in this work tree")
+                && log.contains("cutlet keep-media media/card.png"),
+            "{log}"
+        );
+    }
+    run(&["keep-media", "media/card.png"], true);
+    run(&["render"], true);
+    run(&["check"], true);
+    // The kept copy counts from now on, not what the session leaves at the path.
+    picture("blue", "media/card.png");
+    run(&["check"], true);
+
+    // Mistakes: a link, a missing file, a bad entry, a name that is taken.
+    std::os::unix::fs::symlink(tree.join("media/card.png"), tree.join("media/link.png")).unwrap();
+    assert!(run(&["keep-media", "media/link.png"], false).contains("link"));
+    run(&["keep-media", "media/none.png"], false);
+    run(&["keep-media", "edit.json"], false);
+    let list = fs::read(tree.join("made.json")).unwrap();
+    for (entry, says) in [
+        (
+            json!({"media/card.png":"0".repeat(64)}),
+            "no file with that hash",
+        ),
+        (
+            json!({"../card.png":"0".repeat(64)}),
+            "expected paths under media/",
+        ),
+    ] {
+        fs::write(tree.join("made.json"), entry.to_string()).unwrap();
+        assert!(run(&["plan"], false).contains(says));
+    }
+    let kept: Value = serde_json::from_slice(&list).unwrap();
+    let shared = s.path(".git/cutlet-media");
+    let sha = kept["media/card.png"].as_str().unwrap();
+    fs::copy(
+        shared.join(format!("{sha}.png")),
+        shared.join(format!("{sha}.mp4")),
+    )
+    .unwrap();
+    let mut stolen = kept.clone();
+    stolen["media/demo.mp4"] = kept["media/card.png"].clone();
+    fs::write(tree.join("made.json"), stolen.to_string()).unwrap();
+    assert!(run(&["plan"], false).contains("would replace a different file"));
+    fs::write(tree.join("made.json"), &list).unwrap();
+    fs::copy(tree.join("media/card.png"), tree.join("media/demo.mp4")).unwrap();
+    assert!(run(&["plan"], false).contains("media/demo.mp4 would replace a different file"));
+    assert!(run(&["keep-media", "media/demo.mp4"], false).contains("would replace"));
+    fs::remove_file(tree.join("media/demo.mp4")).unwrap();
+
+    git(&tree, &["add", "-A"]);
+    git(&tree, &["commit", "-qm", "edit"]);
+    git(&root, &["merge", "-q", "--ff-only", "edit"]);
+    git(&root, &["worktree", "remove", "--force", "tree"]);
+    assert!(!s.path("media/card.png").exists());
+    // Same media, so the main checkout reuses what the edit was checked with.
+    assert!(!s.run(&["render"]).contains("render a"));
+    let shown = center(&s, "0.1");
+    assert!(shown[0] > 200 && shown[2] < 60, "{shown:?}");
+    // A copy whose bytes changed is not the media that was checked.
+    fs::write(shared.join(format!("{sha}.png")), "damaged").unwrap();
+    assert!(s.fail(&["check"]).contains("changed since it was kept"));
+}

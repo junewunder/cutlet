@@ -128,7 +128,7 @@ Every scene has start, end, keep, text, reason, intent, title, zoom and gain in 
 }
 ```
 
-Art fills the canvas. B-roll replaces that scene's picture and preserves the voice. Split a scene for a shorter insert. Sound cue offsets are local. Optional top-level `"bed": {"path": "media/ambience.wav", "gain": -24}` loops a supplied track under the program. Use media you have rights to. Relative paths resolve from the main Git checkout. The renderer uses hard cuts with 8 ms audio fades.
+Art fills the canvas. B-roll replaces that scene's picture and preserves the voice. Split a scene for a shorter insert. Sound cue offsets are local. Optional top-level `"bed": {"path": "media/ambience.wav", "gain": -24}` loops a supplied track under the program. Use media you have rights to. Relative paths resolve from the main Git checkout, or from `.git/cutlet-media` for media listed in `made.json`. The renderer uses hard cuts with 8 ms audio fades.
 
 ### Isolate and composite people
 
@@ -193,7 +193,9 @@ cutlet tracker add --kind unit "Refine opening" --body "Tighten opening a. Keep 
 cutlet lane --name editor --once
 ```
 
-The editor follows SKILL.md. The gate restricts changes to edit.json and pages/, checks the plan, renders and measures, verifies the evidence, then requests an independent review using REVIEW.md. Fixes return to the editor for up to three total rounds. Missing evidence hands work back. Use `cutlet status` and `tracker show ID` on the same binary. After landing, run `git pull --ff-only edits main` on the clean project branch and rebuild to see the latest cut. The worker defaults to gpt-6.3-astra and accepts CUTLET_MODEL. Paid sessions require authenticated Codex and access to picture and audio inspection. Video tools may upload media. The local CLI and qc program require neither a model session nor a transcription service.
+The editor follows SKILL.md. The editing session's own shell is sandboxed, so rendering, HTML animation, person isolation, the word check and the privacy scan run as wf jobs and checks outside it. The gate restricts changes to edit.json, pages/ and made.json, checks the plan, renders and measures, verifies the evidence, then requests an independent review using REVIEW.md. Fixes return to the editor for up to three total rounds. Missing evidence hands work back. Use `cutlet status` and `tracker show ID` on the same binary. After landing, run `git pull --ff-only edits main` on the clean project branch and rebuild to see the latest cut. The worker defaults to gpt-6.3-astra and accepts CUTLET_MODEL. Paid sessions require authenticated Codex and access to picture and audio inspection. Video tools may upload media. The local CLI and qc program require neither a model session nor a transcription service.
+
+Git ignores media, so files an edit creates need another way home. `cutlet keep-media media/title.mov` in a linked work tree copies the file to `.git/cutlet-media`, which every work tree of this checkout shares, and lists its name and SHA-256 in `made.json`. The isolate command does this for its own output. `made.json` lands with the edit and is the only file besides edit.json and pages/ a lane may change. Your recordings stay where they are: the plan check refuses a listed or local file that would replace one of the same name. Include `.git/cutlet-media` in backups. Unlike `.git/cutlet`, it cannot be rebuilt.
 
 ### Screen privacy
 

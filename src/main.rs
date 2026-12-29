@@ -7,6 +7,7 @@ mod dialogue;
 mod editing;
 mod encode;
 mod isolate;
+mod made;
 mod media;
 mod pages;
 mod privacy;
@@ -40,6 +41,27 @@ fn main() -> ExitCode {
             description: "A scene ID from edit.json, with its adjacent cuts".into(),
             args: scene_target,
         })
+        .operator_job(animate())
+        .job_target(JobTarget {
+            job: "animate".into(),
+            description: "An HTML page such as pages/title/index.html. Writes out/animation.mov"
+                .into(),
+            args: page_target,
+        })
+        .operator_job(isolate())
+        .job_target(JobTarget {
+            job: "isolate".into(),
+            description: "NAME:START-END in recording seconds, such as dance:12-16.5. Optional :WIDTH and @TAKE follow, as in dance:12-16.5:1280@pickup. Writes and keeps media/NAME.mov".into(),
+            args: isolate_target,
+        })
+        .operator_job(keep())
+        .job_target(JobTarget {
+            job: "keep-media".into(),
+            description: "A file you made under media/, such as media/title.mov. Lists it in made.json so it lands with the edit".into(),
+            args: keep_target,
+        })
+        .operator_job(words())
+        .operator_job(privacy())
         .requires("ffmpeg")
         .requires("ffprobe")
         .operator_check(render())
@@ -56,10 +78,82 @@ fn scene_target(_: &std::path::Path, id: &str) -> Result<Vec<String>, String> {
     Ok(vec![id.to_owned()])
 }
 
+fn page_target(_: &std::path::Path, page: &str) -> Result<Vec<String>, String> {
+    if !page.starts_with("pages/") || page.contains("..") || !page.ends_with(".html") {
+        return Err("Expected an HTML page under pages/".into());
+    }
+    Ok(vec![page.to_owned()])
+}
+
+fn keep_target(_: &std::path::Path, file: &str) -> Result<Vec<String>, String> {
+    if !file.starts_with("media/") || file.contains("..") {
+        return Err("Expected a file under media/".into());
+    }
+    Ok(vec![file.to_owned()])
+}
+
+fn isolate_target(_: &std::path::Path, target: &str) -> Result<Vec<String>, String> {
+    let parse = || {
+        let (range, take) = target
+            .split_once('@')
+            .map_or((target, None), |(range, take)| (range, Some(take)));
+        let mut parts = range.split(':');
+        let name = parts.next().filter(|name| project::valid_id(name))?;
+        let (start, end) = parts.next()?.split_once('-')?;
+        let (start, end) = (start.parse::<f64>().ok()?, end.parse::<f64>().ok()?);
+        let width = parts.next().unwrap_or("960").parse::<u32>().ok()?;
+        if parts.next().is_some() || !take.is_none_or(project::valid_id) {
+            return None;
+        }
+        let mut args = vec![
+            format!("--start={start}"),
+            format!("--end={end}"),
+            format!("--width={width}"),
+            format!("--output=media/{name}.mov"),
+        ];
+        args.extend(take.map(|take| format!("--take={take}")));
+        Some(args)
+    };
+    parse().ok_or_else(|| "Expected NAME:START-END[:WIDTH][@TAKE], such as dance:12-16.5".into())
+}
+
 fn focus() -> Run {
     let mut job = Run::from(&media_check("focus", "focus"));
     job.command.push("--".into());
     job
+}
+
+// A session's own shell cannot write to the shared caches, start a browser or
+// load a local model. These run outside its sandbox, in its work tree.
+fn session_job(name: &str, command: &str, minutes: i64, memory_mib: u64) -> Run {
+    Run {
+        name: name.into(),
+        command: cutlet(command),
+        time_limit: SignedDuration::from_mins(minutes),
+        memory_max: None,
+        memory_needed: Some(memory_mib * 1024 * 1024),
+        slots: vec!["cutlet-encoder".into()],
+    }
+}
+fn animate() -> Run {
+    session_job("animate", "animate", 15, 768)
+}
+fn isolate() -> Run {
+    session_job("isolate", "isolate", 45, 1536)
+}
+fn keep() -> Run {
+    session_job("keep-media", "keep-media", 5, 128)
+}
+fn words() -> Run {
+    session_job("words", "check-words", 30, 3072)
+}
+fn privacy() -> Run {
+    session_job("privacy", "privacy", 30, 1536)
+}
+
+fn cutlet(command: &str) -> Vec<String> {
+    let program = std::env::current_exe().expect("Cutlet executable");
+    vec![program.to_string_lossy().into_owned(), command.into()]
 }
 
 fn plan() -> RunCheck {
@@ -76,13 +170,7 @@ fn media_check(name: &str, action: &str) -> RunCheck {
     let encode = matches!(action, "render" | "focus");
     RunCheck {
         name: name.into(),
-        command: vec![
-            std::env::current_exe()
-                .expect("Cutlet executable")
-                .to_string_lossy()
-                .into_owned(),
-            action.into(),
-        ],
+        command: cutlet(action),
         time_limit: SignedDuration::from_mins(if encode { 45 } else { 3 }),
         memory_max: None,
         memory_needed: encode.then_some(512 * 1024 * 1024),
@@ -99,7 +187,9 @@ fn media_check(name: &str, action: &str) -> RunCheck {
 
 fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
     let gate = [
-        Check::may_change(["edit.json", "pages/**"])?,
+        // made.json holds only names and hashes of media the edit created, and the
+        // plan check refuses an entry that would replace a recording.
+        Check::may_change(["edit.json", "made.json", "pages/**"])?,
         Check::Run(plan()),
         Check::Run(render()),
         Check::Run(evidence_check()),
@@ -110,7 +200,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
     for _ in 0..3 {
         let ask = Ask {
             prompt: format!(
-                "Edit only edit.json and pages/. Follow SKILL.md. Review cutlet directions across all recordings, including skipped material, and account for editorial requests. Audit cutlet repeats on the kept dialogue. Resolve retries internally and record exceptions in repeat_decisions. Never send repeat flags to the operator. Address the brief and run render before submitting.\n\n{}{feedback}",
+                "Edit only edit.json and pages/. New media goes under media/ and is listed in made.json by the isolate and keep-media jobs. Your shell is sandboxed, so use run_check for render and start_job for focus, animate, isolate, keep-media, words and privacy. Follow SKILL.md. Review cutlet directions across all recordings, including skipped material, and account for editorial requests. Audit cutlet repeats on the kept dialogue. Resolve retries internally and record exceptions in repeat_decisions. Never send repeat flags to the operator. Address the brief and run render before submitting.\n\n{}{feedback}",
                 brief
             ),
             may_run: vec![plan(), render(), evidence_check()],
@@ -118,7 +208,7 @@ fn edit(cx: &mut Cx<'_>, unit: &Unit) -> Result<Outcome, Stop> {
             memory_max: None,
             memory_needed: None,
             slots: Vec::new(),
-            may_start: vec![focus()],
+            may_start: vec![focus(), animate(), isolate(), keep(), words(), privacy()],
             may_prove: Vec::new(),
             read_first: Vec::new(),
             worker: None,

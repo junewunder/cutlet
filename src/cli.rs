@@ -39,7 +39,17 @@ const VIDEO: &[(&str, &[&str])] = &[
         "Look through footage",
         &["storyboard", "directions", "activity", "markers", "player"],
     ),
-    ("Build", &["plan", "animate", "isolate", "focus", "render"]),
+    (
+        "Build",
+        &[
+            "plan",
+            "animate",
+            "isolate",
+            "keep-media",
+            "focus",
+            "render",
+        ],
+    ),
     (
         "Check",
         &["check", "repeats", "check-words", "privacy", "evidence"],
@@ -165,6 +175,11 @@ fn collect(mut factory: Factory, abouts: &mut Vec<(&'static str, &'static str)>)
         Arg::new("output").long("output").required(true)
     );
     add!(
+        "keep-media",
+        "Keep media made in a linked work tree, so it lands with the edit",
+        Arg::new("file").required(true)
+    );
+    add!(
         "markers",
         "Find source transients and dark intervals for sync and ending cuts",
         Arg::new("take").long("take")
@@ -275,6 +290,7 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 m.get_flag("user-approved"),
             );
         }
+        "keep-media" => return crate::made::keep(value(m, "file").unwrap()),
         "activity" => return crate::screen::index(Path::new(value(m, "source").unwrap())),
         "demo" => return demo::generate(),
         "evidence" | "check" => {
@@ -387,13 +403,17 @@ fn execute(action: &str, m: &ArgMatches) -> Result<()> {
                 )?
             }
         }
-        "isolate" => crate::isolate::isolate(
-            recording()?.0,
-            value(m, "start").unwrap().parse()?,
-            value(m, "end").unwrap().parse()?,
-            value(m, "width").unwrap().parse()?,
-            Path::new(value(m, "output").unwrap()),
-        )?,
+        "isolate" => {
+            let output = Path::new(value(m, "output").unwrap());
+            crate::isolate::isolate(
+                recording()?.0,
+                value(m, "start").unwrap().parse()?,
+                value(m, "end").unwrap().parse()?,
+                value(m, "width").unwrap().parse()?,
+                output,
+            )?;
+            crate::made::keep_output(output)?
+        }
         "check-words" => {
             return crate::dialogue::check(&p, value(m, "model").unwrap(), !m.get_flag("plain"));
         }
