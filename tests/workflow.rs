@@ -1213,6 +1213,118 @@ fn screen_activity_and_motion() {
     assert!(s.fail(&["plan"]).contains("only inside broll"));
 }
 
+/// Follow a square through a rendered move and compare every frame with the eased path.
+#[test]
+fn zoom_moves_glide_between_pixels() {
+    let s = Studio::new();
+    // A still picture, so everything that moves in the render is the camera move.
+    let (at, side) = ([400., 300.], 80.);
+    assert!(
+        Command::new("ffmpeg")
+            .current_dir(s.0.path())
+            .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!(
+                "color=0x505050:s=1280x720:r=30:d=4,drawbox=x={}:y={}:w={side}:h={side}:c=white:t=fill",
+                at[0], at[1]
+            ))
+            .args(["-f", "lavfi", "-i", "sine=d=4", "-preset", "ultrafast", "still.mp4"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let [w, h] = [640usize, 360];
+    let mut p = screen_fixture(&s);
+    p["size"] = json!([w, h]);
+    p["source"] = json!("still.mp4");
+    let broll = json!({"path":"still.mp4","speed":2.5});
+    let cases = [
+        (
+            "slow",
+            1.04,
+            1.6_f64,
+            1.12,
+            json!([0.485, 0.4]),
+            Value::Null,
+        ),
+        (
+            "fast",
+            1.,
+            0.6,
+            1.8,
+            json!([0.3, 0.4, 0.1, 0.2]),
+            Value::Null,
+        ),
+        (
+            "insert",
+            1.,
+            1.2,
+            1.3,
+            json!([0.4, 0.45]),
+            json!({"path":"still.mp4"}),
+        ),
+        ("retimed", 1.1, 1.2, 1.4, json!([0.2, 0.3, 0.3, 0.2]), broll),
+    ];
+    let mut scenes = serde_json::Map::new();
+    for (id, zoom, until, to, target, broll) in &cases {
+        let mut scene = p["scenes"]["a"].clone();
+        scene["end"] = json!(until + 0.2);
+        scene["zoom"] = json!(zoom);
+        scene["moves"] = json!([{"at":until,"zoom":to,"target":target}]);
+        scene["broll"] = broll.clone();
+        scenes.insert(id.to_string(), scene);
+    }
+    p["versions"] = json!({"main":cases.each_ref().map(|c| c.0)});
+    p["scenes"] = Value::Object(scenes);
+    s.save(&p);
+    s.build();
+    let video = Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-i"])
+        .arg(s.path("out/main.mp4"))
+        .args(["-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    let mut frames = video.chunks_exact(w * h);
+    for (id, zoom, until, to, target, _) in &cases {
+        let v = target.as_array().unwrap();
+        let v = v.iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+        let target = match v[..] {
+            [x, y] => [x, y],
+            [x, y, w, h] => [x + w / 2., y + h / 2.],
+            _ => unreachable!(),
+        };
+        let (mut last, mut jump, mut worst) = ([0.; 2], 0_f64, 0_f64);
+        for n in 0..((until + 0.2) * 30_f64).round() as usize {
+            let (mut sum, mut seen) = (0., [0.; 2]);
+            for (i, v) in frames.next().unwrap().iter().enumerate() {
+                let v = v.saturating_sub(110) as f64;
+                sum += v;
+                seen[0] += v * ((i % w) as f64 + 0.5);
+                seen[1] += v * ((i / w) as f64 + 0.5);
+            }
+            let done = (n as f64 / 30. / until).min(1.);
+            let ease = (1. - (std::f64::consts::PI * done).cos()) / 2.;
+            let z = zoom + (to - zoom) * ease;
+            let off = [0, 1].map(|i| {
+                let (out, full) = ([w, h][i] as f64, [1280., 720.][i]);
+                let middle = 0.5 + (target[i] - 0.5) * ease;
+                let edge = (out * z * middle - out / 2.).clamp(0., out * (z - 1.));
+                seen[i] / sum - ((at[i] + side / 2.) / full * out * z - edge)
+            });
+            for i in 0..2 {
+                worst = worst.max(off[i].abs());
+                if n > 0 {
+                    jump = jump.max((off[i] - last[i]).abs());
+                }
+            }
+            last = off;
+        }
+        assert!(jump < 0.15, "{id}: a frame jumps {jump:.2} px off its step");
+        assert!(worst < 0.2, "{id}: a frame is {worst:.2} px off the path");
+    }
+    assert!(frames.next().is_none());
+}
+
 #[test]
 fn timed_covers_follow_retimed_zoom_and_camera() {
     let s = Studio::new();

@@ -68,10 +68,17 @@ impl Scene {
             .as_ref()
             .map(Target::center)
             .unwrap_or([0.5, 0.5]);
+        if self.moves.is_empty() {
+            let z = self.zoom;
+            return format!(
+                "scale=w='ceil({w}*({z})/2)*2':h='ceil({h}*({z})/2)*2':force_original_aspect_ratio=increase,crop={w}:{h}:x='clip(iw*({x})-ow/2,0,iw-ow)':y='clip(ih*({y})-oh/2,0,ih-oh)'"
+            );
+        }
         let mut prev = [self.zoom, x, y];
         let mut expr = prev.map(|v| v.to_string());
         let mut last = 0.;
         // Each eased delta stays applied after reaching its keyframe.
+        // perspective has no t. It counts frames from 1, and scenes run at 30 fps.
         for m in &self.moves {
             let [x, y] = m.target.center();
             let next = [m.zoom, x, y];
@@ -79,7 +86,7 @@ impl Scene {
                 let delta = next[i] - prev[i];
                 if delta != 0. {
                     expr[i].push_str(&format!(
-                        "+({delta})*(1-cos(PI*clip((t-{last})/{},0,1)))/2",
+                        "+({delta})*(1-cos(PI*clip(((on-1)/30-{last})/{},0,1)))/2",
                         m.at - last
                     ));
                 }
@@ -88,8 +95,20 @@ impl Scene {
             prev = next;
         }
         let [z, x, y] = expr;
+        // scale and crop only reach whole pixels, two at a time in 4:2:0, which
+        // makes a moving picture judder. perspective samples between pixels. It
+        // cannot filter a reduction, so it enlarges the visible part to the whole
+        // picture, no smaller than the output, and one fixed scale follows.
+        let across = format!("(W*min(1,H*{w}/(W*{h}))/({z}))");
+        let down = format!("(H*min(1,W*{h}/(H*{w}))/({z}))");
+        // Corners are pixel centres, so shift by half a pixel at each scale.
+        let left = format!("clip(W*({x})-{across}/2,0,W-{across})+({across}/W-1)/2");
+        let top = format!("clip(H*({y})-{down}/2,0,H-{down})+({down}/H-1)/2");
+        let (right, bottom) = (format!("{left}+{across}"), format!("{top}+{down}"));
         format!(
-            "scale=w='ceil({w}*({z})/2)*2':h='ceil({h}*({z})/2)*2':eval=frame:force_original_aspect_ratio=increase,crop={w}:{h}:x='clip(iw*({x})-ow/2,0,iw-ow)':y='clip(ih*({y})-oh/2,0,ih-oh)'"
+            "scale=w='ceil(iw*max(1,max({w}/iw,{h}/ih)))':h='ceil(ih*max(1,max({w}/iw,{h}/ih)))',format=yuv444p,\
+            perspective=x0='{left}':y0='{top}':x1='{right}':y1='{top}':x2='{left}':y2='{bottom}':x3='{right}':y3='{bottom}':interpolation=cubic:eval=frame,\
+            scale={w}:{h}:flags=lanczos"
         )
     }
 }
