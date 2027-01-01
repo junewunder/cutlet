@@ -35,6 +35,7 @@ fn main() -> ExitCode {
     let model = std::env::var("CUTLET_MODEL").unwrap_or_else(|_| "gpt-6.3-astra".into());
     cli::register(Factory::new("cutlet"))
         .built_from("Cargo.toml", env!("CARGO_BIN_NAME"))
+        .slot("cutlet-encoder", 1)
         .env("CUTLET_MODEL", &model)
         .worker(worker::Watching(Codex::new(&model)))
         .remote("edits", "main")

@@ -12,8 +12,8 @@ sha2 = "0.10"
 tempfile = "3"
 fontdue = "0.9"
 png = "0.18"
-wf = { git = "https://github.com/junewunder/wfactory", rev = "66ddaba8dc41c54377121066a049b0dca4f4d0de" }
-lane = { git = "https://github.com/junewunder/wfactory", rev = "66ddaba8dc41c54377121066a049b0dca4f4d0de" }
+wf = { git = "https://github.com/junewunder/wfactory", rev = "c9ce52c5e9eab49f0dcb13678e84ecfd77157536" }
+lane = { git = "https://github.com/junewunder/wfactory", rev = "c9ce52c5e9eab49f0dcb13678e84ecfd77157536" }
 base64 = "0.22"
 libc = "0.2"
 percent-encoding = "2"
