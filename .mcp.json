@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "wf": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo \"cutlet: its harness did not start: git finds no checkout around this folder\" >&2; exit 1; }; find_harness() { looked=$top; until \"$@\"; do outer=$(git -C \"$top\" rev-parse --show-superproject-working-tree 2>/dev/null) || return 1; case $top in \"$outer\"/*) [ -n \"$outer\" ] || return 1 ;; *) return 1 ;; esac; top=$outer; looked=\"$looked, $top\"; done; }; has_launcher() { [ -f \"$top/mcp.sh\" ]; }; find_harness has_launcher || { echo \"cutlet: no mcp.sh in $looked\" >&2; exit 1; }; exec sh \"$top/mcp.sh\""
+      ]
+    }
+  }
+}

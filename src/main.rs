@@ -39,6 +39,7 @@ fn main() -> ExitCode {
         .env("CUTLET_MODEL", &model)
         .worker(worker::Watching(Codex::new(&model)))
         .remote("edits", "main")
+        .code_also_on("origin")
         .requires("fc-match")
         .operator_job(focus())
         .job_target(JobTarget {
